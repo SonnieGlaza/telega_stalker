@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import random
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -110,16 +112,93 @@ NOTE_FINAL_TEXT = (
     "«Предел-3» — и тогда мы соберём самый сильный артефакт в Зоне."
 )
 # Свои записки у «Предел-2» и «Предел-3» (жалоба игроков: «записка одна и та же»).
+# «Предел-2»: архив доктора Ильи Воронцова (текст владельца) — шесть документов.
 NOTE_LIMIT2_LEVEL2_TEXT = (
-    "Я, Ветрова Алла, ведущий инженер комплекса «Предел-2». Пси-щит на втором уровне "
-    "не выдержал: техперсонал третьей смены оглох от гула излучателя и ушёл в "
-    "зомбированные. Теперь они качаются у колб и не узнают своих. Опытный образец "
-    "увезли в бункер на уровень 3. Код шлюза, чтобы не забыть: 112358."
+    "Документ 1. Журнал исследований (14 марта)\n\n"
+    "Сегодня завершили сборку первого фрагмента артефакта «Предел». Уточняю для отчёта: "
+    "«Предел» — не найденный в Зоне объект, а наша разработка. Он состоит из трёх частей, "
+    "каждая отвечает за отдельное свойство, но здесь, в «Предел-2», мы изучаем только первую. "
+    "О свойствах двух остальных частей пока ничего утверждать нельзя.\n\n"
+    "Подтверждено одно: первый фрагмент защищает человека от пси-воздействия. Испытуемый "
+    "рядом с образцом сохраняет сознание там, где без защиты быстро теряет способность "
+    "мыслить и сопротивляться чужому влиянию. Мы назвали это «пси-барьером».\n\n"
+    "Сам фрагмент выглядит невзрачно: тёмный, неровный, с тонкими прожилками внутри. "
+    "Приборы не могут определить, из чего он состоит. Но рядом с ним стрелки компаса "
+    "иногда поворачиваются к образцу, а звук в наушниках становится похож на далёкий шёпот.\n\n"
+    "Лебедев говорит, что главное — результат. Я согласен. Почти."
 )
 NOTE_LIMIT2_FINAL_TEXT = (
-    "Второй фрагмент готов — пси-ядро держит контур. Осталось дождаться коллег с "
-    "«Предел-1» и «Предел-3» — и тогда мы соберём самый сильный артефакт в Зоне."
+    "Документ 6. Личная запись (13 апреля)\n\n"
+    "Света нет. Связи нет. Я заперся в архиве.\n\n"
+    "За дверью кто-то ходит. Шаги медленные, неровные. Потом они прекращаются — и я слышу "
+    "голос Климова: «Илья, открой. Мы нашли выход». Климов погиб во время инцидента. "
+    "Я видел его тело.\n\n"
+    "Первый фрагмент «Предела» лежит на столе. Я принёс его сюда, хотя не помню, зачем. "
+    "Пока образец рядом, в голове тише. Не спокойно — просто тише. Будто за стеной стоит "
+    "толпа и ждёт, когда я перестану держать дверь.\n\n"
+    "Теперь понятно, что означает его защита. «Предел» не делает человека сильнее и не "
+    "останавливает того, кто стоит снаружи. Он лишь не позволяет пси-воздействию войти внутрь.\n\n"
+    "Но дверь архива обычная. Я слышу, как поворачивается ручка.\n\n"
+    "Если кто-нибудь найдёт эти записи, запомните: мы создали «Предел» из трёх частей, "
+    "но в этой лаборатории изучали только первую. Она защищает от пси-воздействия. "
+    "О назначении остальных частей я ничего не знаю.\n\n"
+    "Бюрера создали мы. Не артефакт. Не Зона. Мы."
 )
+#: Документы «Предел-2», которые лежат по уровням (ключ → текст).
+NOTE_LIMIT2_DOCS: dict[str, str] = {
+    "doc2": (
+        "Документ 2. Протокол испытаний № 6 (22 марта)\n\n"
+        "Испытуемый № 41. Мужчина, около сорока лет. До поступления в комплекс — заключённый. "
+        "Имя в документах отсутствует.\n\n"
+        "Цель: проверить защитные свойства первого фрагмента «Предела». Образец поместили "
+        "в защитный контейнер рядом с испытуемым, в камере включили установку, имитирующую "
+        "пси-воздействие.\n\n"
+        "Без защиты человек обычно теряет ориентацию через несколько минут. № 41 оставался "
+        "в сознании и отвечал на вопросы. Он правильно назвал время начала и окончания "
+        "каждого этапа. После испытания сказал: «Оно не пускает это внутрь».\n\n"
+        "Когда я спросил, что именно он почувствовал, № 41 ответил: «Будто кто-то стоит "
+        "за дверью. Но дверь закрыта». Лебедев считает это остаточным эффектом. "
+        "Я тоже хотел бы так думать."
+    ),
+    "doc3": (
+        "Документ 3. Запись о продолжении исследований (2 апреля)\n\n"
+        "Руководство распорядилось провести серию испытаний на людях: выяснить, как долго "
+        "фрагмент «Предела» защищает мозг и что будет при росте мощности установки.\n\n"
+        "№ 41 снова в камере. Фрагмент за стеклом, рядом с ним. Пси-нагрузку увеличивали "
+        "постепенно. На третьем этапе испытуемый перестал отвечать на вопросы, но приборы "
+        "показывали, что воздействие не проникает в его сознание. Он оставался защищён — "
+        "и начал говорить с кем-то, кого больше никто не слышал: «Не кричи. Я тебя вижу».\n\n"
+        "Затем он назвал фамилию техника Климова. Климов находился в соседнем секторе.\n\n"
+        "Мы остановили испытание. № 41 долго смотрел на нас, а потом спросил: «Почему вы "
+        "решили, что защищённый — это только я?»"
+    ),
+    "doc4": (
+        "Документ 4. Инцидент в секторе С-4 (9 апреля)\n\n"
+        "В 02:17 отключилось питание. Через сорок секунд включилось аварийное освещение. "
+        "Дверь камеры № 3 оказалась открыта, замок не повреждён. Испытуемый № 41 был в коридоре.\n\n"
+        "Охрана приказала ему лечь на пол. Он не подчинился и не пытался бежать. Один "
+        "из охранников развернулся и выстрелил в напарника. Другой бросил оружие и стал "
+        "повторять: «Я не один. Я не один».\n\n"
+        "Когда к нему приблизились, приборы зафиксировали вокруг него мощное пси-поле. "
+        "Оно не походило на действие установки и не совпадало с защитным эффектом первого "
+        "фрагмента «Предела». Поле окружало самого испытуемого, не пропуская внутрь ни "
+        "пси-импульсы, ни попытки воздействия извне. При этом люди рядом теряли контроль.\n\n"
+        "Лебедев распорядился присвоить испытуемому обозначение — «Бюрер»."
+    ),
+    "doc5": (
+        "Документ 5. Служебная записка (12 апреля)\n\n"
+        "Прошу немедленно эвакуировать нижние секторы.\n\n"
+        "Бюрер перемещается по лаборатории. Он не ломает двери и не нападает на всех подряд. "
+        "Он ждёт, пока кто-нибудь сам откроет ему путь. Сегодня двое охранников покинули "
+        "пост без приказа. Позже их нашли у запертого шлюза: оба утверждали, что слышали "
+        "голос начальника смены. Начальник смены в это время был в медблоке.\n\n"
+        "Первый фрагмент «Предела» хранится в лаборатории С-2. Его защитное свойство "
+        "подтверждено, но оно не помогло остановить бюрера: образец защищает от "
+        "пси-воздействия, а не подавляет чужие способности.\n\n"
+        "Лебедев отказывается от эвакуации. Я больше не уверен, что он говорит это "
+        "по собственной воле."
+    ),
+}
 NOTE_LIMIT3_LEVEL2_TEXT = (
     "Я, Гордеев Матвей, куратор комплекса «Предел-3». Из зомбированных у антенного "
     "поля вывели бюреров: телекинез вместо рук и полное послушание. Один из них теперь "
@@ -136,6 +215,53 @@ AMBUSH_INTRO_TEXT = (
     "броне и с оружием."
 )
 
+# ---------------------------------------------------------------------------
+# Карты лабораторий владельца: своя картинка поля на каждый уровень.
+# Файлы лежат в assets/labs (вертикальные карты вписываются по центру поля).
+# ---------------------------------------------------------------------------
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
+LAB_LEVEL_FIELD_IMAGES: dict[tuple[str, int], Path] = {
+    ("limit2", 1): PROJECT_ROOT / "assets" / "labs" / "limit2_level1.jpg",
+    ("limit2", 2): PROJECT_ROOT / "assets" / "labs" / "limit2_level2.jpg",
+}
+
+
+def _paste_lab_field_background(
+    canvas: Image.Image,
+    session: "LabSession",
+    *,
+    margin: int,
+    grid_px: int,
+    alpha: int = 150,
+) -> bool:
+    """Фон поля уровня: своя карта лаборатории, иначе фото локации.
+
+    Карты владельца вертикальные, поэтому вписываем их в квадрат поля целиком
+    (без обрезки краёв) и слегка притемняем — как фото локации в других режимах.
+    """
+    path = LAB_LEVEL_FIELD_IMAGES.get((str(session.lab_id), int(session.level)))
+    if path is not None and path.is_file():
+        try:
+            img = Image.open(path).convert("RGBA")
+            scale = min(grid_px / img.width, grid_px / img.height)
+            img = img.resize(
+                (max(1, int(img.width * scale)), max(1, int(img.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+            img.putalpha(alpha)
+            canvas.paste(
+                img,
+                (margin + (grid_px - img.width) // 2, margin + (grid_px - img.height) // 2),
+                img,
+            )
+            return True
+        except Exception:
+            logger.debug("lab field image failed: %s", path, exc_info=True)
+    return paste_location_field_photo(
+        canvas, session.location, margin=margin, grid_px=grid_px, alpha=alpha
+    )
+
 # Общие вступления (Предел-1); у Предел-2/3 свои — LEVEL_INTROS_LIMIT2/3 в LAB_DEFS.
 LEVEL_INTROS: dict[int, str] = {
     2: (
@@ -148,9 +274,15 @@ LEVEL_INTROS: dict[int, str] = {
     ),
 }
 LEVEL_INTROS_LIMIT2: dict[int, str] = {
+    1: (
+        "Уровень 1 — вход в комплекс «Предел-2». В зале у стены сбились кучкой "
+        "зомбированные технари: они уже не люди, но ещё опасны. Ключ-карта "
+        "от второго уровня — у кого-то из них."
+    ),
     2: (
-        "Уровень 2 — зал пси-колб. У колб качаются зомбированные технари, в тени рыщут "
-        "кровососы. Дверь дальше открыта — нужно просто зачистить зал."
+        "Уровень 2 — круглый зал с колбами. В центре держит контур бюрер: телекинез "
+        "бьёт по прямой, рядом бродят пара зомбированных. Убей образец — дверь "
+        "к награде откроется сама."
     ),
     3: (
         "Уровень 3 — бункер образца: Псевдогигант на пси-цепи, рядом псевдособаки-"
@@ -237,6 +369,16 @@ LAB_DEFS: dict[str, dict[str, Any]] = {
                 "spawn": (4, 8),
                 "exit_door": (4, 0),
                 "door_lock": {"type": "key_item", "item": "keycard"},
+                # Ключ-карта лежит в левой комнате с бойцами, а не выдаётся за всю зачистку.
+                "key_room": "left_hostile",
+                "keycard_log": "🗝 Ты забрал ключ-карту у бойцов в левой комнате.",
+                # Остальные комнаты заперты, пока не зачищена комната с бойцами.
+                "locked_rooms": {
+                    "left_loot": "keycard",
+                    "right_loot": "keycard",
+                    "right_empty": "keycard",
+                },
+                "locked_room_hint": "🚪 Дверь заперта: сначала зачисти левую комнату — у бойцов ключ-карта.",
                 "rooms": {
                     "left_loot": "loot",
                     "right_loot": "loot",
@@ -483,6 +625,57 @@ LAB_DEFS["limit2"] = _lab_variant(
     note_final_text=NOTE_LIMIT2_FINAL_TEXT,
     level_intros=LEVEL_INTROS_LIMIT2,
 )
+
+# --- «Предел-2» переделан на карты владельца ---------------------------------
+# Тёмная карта (assets/labs/limit2_level1.jpg) — уровень 1: вход сверху,
+# ключ-карта внизу, переход на второй уровень слева.
+# Зелёная карта (limit2_level2.jpg) — уровень 2: круглый зал с колбами,
+# босс-бюрер, лут и артефакт «Предел» (пометка «Арт» на карте).
+_l2 = LAB_DEFS["limit2"]
+_l2["notes"] = dict(NOTE_LIMIT2_DOCS)
+
+# Уровень 1: вместо охраны Монолита — семь зомбированных (HP 70), сбились кучкой в углу.
+_l2["levels"][1]["enemies"] = [
+    {"pos": (1, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (2, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (3, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (1, 6), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (2, 6), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (3, 6), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (2, 7), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+]
+_l2["levels"][1]["keycard_log"] = (
+    "🗝 Ты снял ключ-карту с трупа зомбированного у стены — проход на второй уровень открыт."
+)
+_l2["levels"][1]["note_cells"] = {"2,2": "doc2", "6,2": "doc3"}
+# Документы и лут не должны делить клетку: обыск сначала съедает лут, и до
+# документа не добраться. Лут 2,2/6,2 переехал на свободные 1,2/7,2.
+_l2["levels"][1]["loot_cells"] = {
+    "1,2": "medkit",
+    "1,3": "ammo_pack",
+    "3,3": "ammo_rifle",
+    "7,2": "medkit",
+    "5,3": "ammo_pack",
+    "7,3": "ammo_pistol",
+}
+
+# Уровень 2: круглый зал — бюрер 500 HP держит центр, рядом пара зомбированных,
+# по залу разбросан лут, в центре — первый фрагмент «Предела».
+_l2["levels"][2]["enemies"] = [
+    {"pos": (4, 2), "type": "mutant", "kind": "burer", "hp": 500, "damage_mult": 1.5},
+    {"pos": (2, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.0},
+    {"pos": (6, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.0},
+]
+_l2["levels"][2]["loot_cells"] = {
+    "1,3": "medkit",
+    "2,3": "ammo_rifle",
+    "6,3": "ammo_pack",
+    "7,5": "medkit",
+    "3,6": "ammo_pistol",
+    "5,6": "ammo_rifle",
+    "4,4": "artifact_predel2",  # «Арт» на карте — сам «Предел»
+}
+_l2["levels"][2]["note_cells"] = {"2,4": "note_level2", "6,4": "doc4", "1,6": "doc5"}
 
 # Предел-3 (Радар): самый жёсткий — контролёр давит разум (аура + сбой взгляда),
 # зомбированные идут в лоб, босс-бюрер держит контур сборки. Охрана — Монолит с гауссами.
@@ -861,7 +1054,42 @@ def _level_walkable(session: LabSession) -> set[tuple[int, int]]:
 def _is_walkable(session: LabSession, cell: tuple[int, int]) -> bool:
     if session.stage == "ambush_combat":
         return 0 <= cell[0] < session.grid and 0 <= cell[1] < session.grid
-    return cell in _level_walkable(session)
+    if cell not in _level_walkable(session):
+        return False
+    # Запертые комнаты недоступны и игроку, и врагам: иначе мутанты
+    # разбредались бы по закрытым комнатам и ломали триггер ключ-карты.
+    if session.stage == "combat":
+        cfg = _lab_level_cfg(session.lab_id, session.level)
+        if _locked_room_at(session, cfg, cell):
+            return False
+    return True
+
+
+def _locked_room_at(
+    session: LabSession, cfg: dict[str, Any], cell: tuple[int, int]
+) -> str | None:
+    """Ключ комнаты, в которую вход ещё закрыт условием locked_rooms.
+
+    cfg["locked_rooms"] = {"docs_room": "keycard", ...} — пока условие
+    (session.collected["keycard"], session.boss_killed) не выполнено, клетка
+    такой комнаты считается закрытой дверью.
+    """
+    locked = cfg.get("locked_rooms") or {}
+    if not locked:
+        return None
+    room_cells = cfg.get("room_cells") or {}
+    for room_key, condition in locked.items():
+        cells = {
+            (int(c[0]), int(c[1])) for c in (room_cells.get(str(room_key)) or [])
+        }
+        if cell not in cells:
+            continue
+        if str(condition) == "keycard" and session.collected.get("keycard"):
+            return None
+        if str(condition) == "boss_killed" and session.boss_killed:
+            return None
+        return str(room_key)
+    return None
 
 
 def _enemy_mult(session: LabSession, index: int) -> float:
@@ -900,7 +1128,8 @@ def _remove_enemy_at_index(session: LabSession, idx: int) -> str:
     if idx < len(session.enemy_damage_mults):
         session.enemy_damage_mults.pop(idx)
     # Босс третьего уровня: победа → дверь открывается сама (Предел-3: бюрер).
-    if kind in ("giant", "burer"):
+    # Первый враг в конфиге уровня 3 — всегда босс (в том числе вожак кровососов).
+    if kind in ("giant", "burer") or (int(session.level) == 3 and int(idx) == 0):
         session.boss_killed = True
     return _enemy_label(kind, npc=etype == "npc")
 
@@ -909,10 +1138,31 @@ def _update_triggers(storage: Storage, session: LabSession) -> None:
     """Флаги прогресса по зачистке (ключ-карта уровня 1)."""
     if session.stage != "combat":
         return
-    if session.level == 1 and not session.enemies and not session.collected.get("keycard"):
-        session.collected["keycard"] = True
-        session.rooms["left_hostile"] = "cleared"
-        session.log.append("🗝 Ты нашёл ключ-карту у усиленных бойцов Монолита.")
+    cfg = _lab_level_cfg(session.lab_id, session.level)
+    if session.level == 1 and not session.collected.get("keycard"):
+        key_room = str(cfg.get("key_room") or "")
+        if key_room:
+            # Ключ-карта лежит в конкретной комнате: достаточно зачистить её.
+            room_cells = {
+                (int(c[0]), int(c[1]))
+                for c in ((cfg.get("room_cells") or {}).get(key_room) or [])
+            }
+            room_cleared = not any(
+                (int(e[0]), int(e[1])) in room_cells for e in session.enemies
+            )
+        else:
+            room_cleared = not session.enemies
+        if room_cleared:
+            session.collected["keycard"] = True
+            cleared_room = key_room or "left_hostile"
+            if cleared_room in session.rooms:
+                session.rooms[cleared_room] = "cleared"
+            session.log.append(
+                str(
+                    cfg.get("keycard_log")
+                    or "🗝 Ты нашёл ключ-карту у усиленных бойцов Монолита."
+                )
+            )
     if session.level == 3 and session.boss_killed and not session.collected.get("boss_cleared"):
         session.collected["boss_cleared"] = True
         session.rooms["boss_hall"] = "cleared"
@@ -1019,7 +1269,13 @@ def _direction_to(origin: tuple[int, int], target: tuple[int, int]) -> str | Non
 
 
 def _npc_shots(storage: Storage, session: LabSession) -> list[str]:
-    """Огонь НПС: npc_weapon_damage → apply_incoming_damage → × damage_mult лабы."""
+    """Огонь НПС: npc_weapon_damage → apply_incoming_damage → × damage_mult лабы.
+
+    Дополнительно умножается на админ-множитель урона НПС («уроннпс лабы 0.5»).
+    """
+    from app.admin_gameplay import lab_damage_multiplier
+
+    admin_mult = lab_damage_multiplier(storage, session.lab_id)
     notes: list[str] = []
     tid = session.telegram_id
     player_pos = session.pos(tid)
@@ -1055,7 +1311,7 @@ def _npc_shots(storage: Storage, session: LabSession) -> list[str]:
             dmg = apply_incoming_damage(pre, character, min_damage=1)
         else:
             dmg = pre
-        mult = _enemy_mult(session, i)
+        mult = _enemy_mult(session, i) * admin_mult
         dmg = max(10, int(round(dmg * mult)))
         _apply_damage_to_player(session, dmg, cause="npc", killer_name=_enemy_label(
             session.enemy_kinds[i] if i < len(session.enemy_kinds) else "dark_stalker", npc=True
@@ -1154,12 +1410,15 @@ def _npc_step(
 
 def _hostile_turn(storage: Storage, session: LabSession) -> list[str]:
     """Ход врагов: мутанты (свои способности) + НПС (движение и стрельба)."""
+    from app.admin_gameplay import lab_damage_multiplier
+
     notes: list[str] = []
     tid = session.telegram_id
     player_pos = session.pos(tid)
     player_cells: set[tuple[int, int]] = {player_pos}
     character = storage.get_character(tid, refresh_energy=False)
     occupied = _enemy_cells(session)
+    admin_npc_mult = lab_damage_multiplier(storage, session.lab_id)
 
     moved: list[list[int]] = []
     for i, pos_raw in enumerate(session.enemies):
@@ -1168,6 +1427,9 @@ def _hostile_turn(storage: Storage, session: LabSession) -> list[str]:
         kind = session.enemy_kinds[i] if i < len(session.enemy_kinds) else "blind_dog"
         weapon = session.enemy_weapons[i] if i < len(session.enemy_weapons) else None
         mult = _enemy_mult(session, i)
+        if etype != "mutant":
+            # НПС: админ-множитель урона («уроннпс лабы X», «уроннпс лаба2 Y»).
+            mult *= admin_npc_mult
         occupied.discard(pos)
         if etype == "mutant":
             nxt = _mutant_step(
@@ -1341,16 +1603,22 @@ def start_lab(storage: Storage, telegram_id: int, lab_id: str = "limit1") -> Act
     session.hp[str(telegram_id)] = int(player.health)
     _load_level(session, telegram_id, 1, new_floor=False)
     session.log.append(
-        "Уровень 1: коридор и комнаты. В одной из комнат — усиленные бойцы Монолита с ключ-картой."
+        str(
+            lab_cfg.get("start_log")
+            or "Уровень 1: коридор и комнаты. В одной из комнат — усиленные бойцы Монолита с ключ-картой."
+        )
     )
     save_lab_session(storage, session)
     player = storage.get_character(telegram_id, refresh_energy=False) or player
     image = render_lab_for_player(storage, telegram_id, session, player)
-    level_intro = (
-        f"🧪 «{session.label}»: лаборатория в «{session.location}».\n"
-        "Уровень 1: коридор и комнаты. Зачисти комнату с усиленными бойцами Монолита — "
-        "у них ключ-карта (помечается сама, это не предмет). Открой дверь в конце коридора.\n"
-        "Зелёные отметки — лут, синяя рамка — дверь. Враги имеют HP — стреляй несколько раз."
+    level_intro = str(
+        lab_cfg.get("start_intro")
+        or (
+            f"🧪 «{session.label}»: лаборатория в «{session.location}».\n"
+            "Уровень 1: коридор и комнаты. Зачисти комнату с усиленными бойцами Монолита — "
+            "у них ключ-карта (помечается сама, это не предмет). Открой дверь в конце коридора.\n"
+            "Зелёные отметки — лут, синяя рамка — дверь. Враги имеют HP — стреляй несколько раз."
+        )
     )
     return ActionResult(
         True,
@@ -1392,12 +1660,19 @@ def lab_move(storage: Storage, telegram_id: int, direction: str) -> ActionResult
     if delta is None:
         return ActionResult(False, "Некорректное направление.")
     turn_seq = session.turn_seq
+    cfg = _lab_level_cfg(session.lab_id, session.level)
     pos = session.pos(telegram_id)
     nxt = (pos[0] + delta[0], pos[1] + delta[1])
     if not (0 <= nxt[0] < session.grid and 0 <= nxt[1] < session.grid):
         return _frame_result(session, telegram_id, "Край поля.")
     if nxt in _enemy_cells(session):
         return _frame_result(session, telegram_id, "Клетка занята врагом — отстреливайся.")
+    if session.stage == "combat" and _locked_room_at(session, cfg, nxt):
+        hint = str(
+            cfg.get("locked_room_hint")
+            or "Дверь заперта: сначала зачисти комнату с учёными."
+        )
+        return _frame_result(session, telegram_id, hint)
     if not _is_walkable(session, nxt):
         return _frame_result(session, telegram_id, "Там стена.")
 
@@ -1412,7 +1687,15 @@ def lab_move(storage: Storage, telegram_id: int, direction: str) -> ActionResult
             if manhattan_distance(nxt, e_pos) == 1 and int(session.enemy_hp[idx] or 0) > 0:
                 knife = max(3, int(round(weapon_damage("Нож"))))
                 session.enemy_hp[idx] = max(0, int(session.enemy_hp[idx]) - knife)
-                label = _enemy_label(session.enemy_kinds[idx] if idx < len(session.enemy_kinds) else "mutant")
+                kind = (
+                    session.enemy_kinds[idx] if idx < len(session.enemy_kinds) else "mutant"
+                )
+                etype = (
+                    session.enemy_types[idx]
+                    if idx < len(session.enemy_types)
+                    else "mutant"
+                )
+                label = _enemy_label(kind, npc=(etype == "npc"))
                 melee_note = f"🗡 Ближний бой: {label} —{knife} HP."
                 break
     hazard_cells = set((_lab_level_cfg(session.lab_id, 1).get("hazard_cells") or ())) if session.level == 1 else set()
@@ -1625,20 +1908,35 @@ def lab_interact(storage: Storage, telegram_id: int) -> ActionResult:
             },
         )
 
-    # Записка (уровень 2).
+    # Записка или документ: у лабы может быть несколько документов (notes).
     note_map = cfg.get("note_cells") or {}
     if cell_key in note_map and not session.collected.get(str(note_map[cell_key])):
         trigger = str(note_map[cell_key])
         session.collected[trigger] = True
+        note_author = str(lab_cfg.get("note_author") or "Бунзова")
         if trigger == "note_level2":
             note_text = str(lab_cfg.get("note_level2_text") or NOTE_LEVEL2_TEXT)
-            note_author = str(lab_cfg.get("note_author") or "Бунзова")
             session.log.append(f"📄 Ты прочитал записку {note_author}.")
             if not _save_turn(storage, session, turn_seq):
                 return ActionResult(False, STALE_TURN_MESSAGE)
             return ActionResult(
                 True,
                 "📄 Записка:\n" + note_text,
+                payload={
+                    "lab_active": True,
+                    "lab_stage": session.stage,
+                    "lab_note": note_text,
+                },
+            )
+        notes = lab_cfg.get("notes") or {}
+        note_text = str(notes.get(trigger) or "")
+        if note_text:
+            session.log.append(f"📄 Найден документ ({note_author}).")
+            if not _save_turn(storage, session, turn_seq):
+                return ActionResult(False, STALE_TURN_MESSAGE)
+            return ActionResult(
+                True,
+                "📄 Документ:\n" + note_text,
                 payload={
                     "lab_active": True,
                     "lab_stage": session.stage,
@@ -1663,11 +1961,11 @@ def _try_enter_door(storage: Storage, session: LabSession, turn_seq: int) -> Act
     if lock_type == "key_item":
         item = str(lock.get("item") or "keycard")
         if not session.collected.get(item):
-            return _frame_result(
-                session,
-                tid,
-                "Дверь заперта. Нужна ключ-карта — она у усиленных бойцов Монолита в комнате слева.",
+            key_hint = str(
+                cfg.get("key_hint")
+                or "Дверь заперта. Нужна ключ-карта — она у усиленных бойцов Монолита в комнате слева."
             )
+            return _frame_result(session, tid, key_hint)
     elif lock_type == "boss_kill":
         if not session.boss_killed:
             return _frame_result(
@@ -1974,7 +2272,7 @@ def render_lab_frame(
     field = (margin - 6, margin - 6, margin + grid_px + 6, margin + grid_px + 6)
     draw.rounded_rectangle(field, radius=10, fill=(34, 36, 40, 255), outline=(70, 74, 80), width=2)
 
-    has_photo = paste_location_field_photo(canvas, session.location, margin=margin, grid_px=grid_px, alpha=150)
+    has_photo = _paste_lab_field_background(canvas, session, margin=margin, grid_px=grid_px)
 
     walkable = _level_walkable(session)
     wall = (34, 32, 32)
