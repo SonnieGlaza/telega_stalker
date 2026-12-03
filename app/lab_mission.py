@@ -225,6 +225,8 @@ logger = logging.getLogger(__name__)
 LAB_LEVEL_FIELD_IMAGES: dict[tuple[str, int], Path] = {
     ("limit2", 1): PROJECT_ROOT / "assets" / "labs" / "limit2_level1.jpg",
     ("limit2", 2): PROJECT_ROOT / "assets" / "labs" / "limit2_level2.jpg",
+    ("limit3", 1): PROJECT_ROOT / "assets" / "labs" / "limit3_level1.jpg",
+    ("limit3", 2): PROJECT_ROOT / "assets" / "labs" / "limit3_level2.jpg",
 }
 
 
@@ -772,35 +774,81 @@ LAB_DEFS["limit3"] = _lab_variant(
 
 
 _l3 = LAB_DEFS["limit3"]
-_l3["levels"][1]["walkable"] = _room(1, 8, 2, 7) + _corridor() + [(4, 8), (4, 0)]
-_l3["levels"][1]["spawn"] = (4, 8)
-_l3["levels"][1]["exit_door"] = (4, 0)
+# --- Предел-3: поле 14x14, точки по фото (координаты 0-based) ---
+_L3_GRID = 14
+_l3["grid"] = _L3_GRID
+_L3_FULL = [(x, y) for x in range(_L3_GRID) for y in range(_L3_GRID)]
+
+# Этаж 1 (3-1): вход слева (1-2,5-6), ключ (13,12), переход (14,5)
+_l3["levels"][1]["grid"] = _L3_GRID
+_L3_L1 = set()
+def _l3_l1_add(x0, y0, x1, y1):
+    for _x in range(x0, x1 + 1):
+        for _y in range(y0, y1 + 1):
+            _L3_L1.add((_x, _y))
+_l3_l1_add(0, 4, 7, 5)
+_l3_l1_add(2, 1, 7, 2)
+_l3_l1_add(2, 1, 3, 6)
+_l3_l1_add(4, 5, 7, 6)
+_L3_L1.add((3, 7)); _L3_L1.add((3, 8))
+_l3_l1_add(2, 9, 6, 12)
+_L3_L1.add((7, 9)); _L3_L1.add((7, 10))
+_l3_l1_add(8, 7, 8, 11)
+_L3_L1.add((9, 11))
+_l3_l1_add(10, 10, 13, 12)
+_L3_L1.add((10, 13)); _L3_L1.add((12, 13))
+_l3_l1_add(9, 0, 12, 2)
+_L3_L1.add((13, 0)); _L3_L1.add((13, 1))
+_l3_l1_add(9, 4, 11, 6)
+_L3_L1.add((10, 7))
+_l3_l1_add(8, 7, 13, 8)
+_l3_l1_add(13, 3, 13, 8)
+_l3["levels"][1]["walkable"] = sorted(_L3_L1)
+_l3["levels"][1]["spawn"] = (1, 5)
+_l3["levels"][1]["exit_door"] = (13, 4)
 _l3["levels"][1]["door_lock"] = {"type": "none"}
-_l3["levels"][1]["rooms"] = {"hall": "hostile"}
-_l3["levels"][1]["room_cells"] = {"hall": _room(1, 8, 2, 7)}
-_l3["levels"][1]["cover"] = [(2, 4), (6, 4)]
+_l3["levels"][1]["rooms"] = {}
+_l3["levels"][1]["room_cells"] = {}
+_l3["levels"][1]["cover"] = []
+_l3["levels"][1]["enemies"] = []
+_l3["levels"][1]["loot_cells"] = {"11,12": "predel3_key"}
+_l3["levels"][1]["note_cells"] = {}
 
-
-_l3["levels"][1]["enemies"] = [
-    {"pos": (2, 3), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
-    {"pos": (6, 3), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
-    {"pos": (3, 5), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
-    {"pos": (5, 5), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
-    {"pos": (2, 6), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
-    {"pos": (6, 6), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
+# Этаж 2 (3-2): вход слева (1,5), артефакт (3,8)
+_l3["levels"][2]["grid"] = _L3_GRID
+_L3_L2 = set()
+def _l3_l2_add(x0, y0, x1, y1):
+    for _x in range(x0, x1 + 1):
+        for _y in range(y0, y1 + 1):
+            _L3_L2.add((_x, _y))
+_l3_l2_add(0, 4, 13, 9)
+_l3_l2_add(3, 3, 10, 3)
+_l3_l2_add(4, 2, 9, 2)
+for _x in range(4, 9):
+    _L3_L2.add((_x, 1))
+_L3_L2.add((3, 10))
+_L3_L2.add((5, 10)); _L3_L2.add((5, 11))
+_l3_l2_add(4, 10, 5, 12)
+_l3_l2_add(6, 10, 7, 13)
+_l3_l2_add(8, 10, 8, 13)
+_l3_l2_add(9, 10, 9, 11)
+_l3_l2_add(10, 10, 11, 11)
+for _c in [(3, 6), (3, 7), (10, 6), (10, 7)]:
+    _L3_L2.discard(_c)
+_l3["levels"][2]["walkable"] = sorted(_L3_L2)
+_l3["levels"][2]["spawn"] = (6, 4)
+_l3["levels"][2]["exit_door"] = [(13, 5), (13, 8)]
+_l3["levels"][2]["door_lock"] = {"type": "boss_kill"}
+_l3["levels"][2]["enemies"] = [
+    {"pos": (6, 7), "type": "mutant", "kind": "poltergeist", "hp": 600, "damage_mult": 1.0},
 ]
-_l3["levels"][1]["loot_cells"] = {"1,3": "medkit", "7,3": "ammo_pack", "2,5": "ammo_rifle", "6,5": "medkit", "4,6": "ammo_pistol"}
-_l3["levels"][1]["note_cells"] = {"3,2": "doc_l3_1", "5,2": "doc_l3_2"}
-_l3["levels"][3]["door_lock"] = {"type": "boss_kill"}
-_l3["levels"][3]["enemies"] = [
-    {"pos": (4, 2), "type": "mutant", "kind": "poltergeist", "hp": 600, "damage_mult": 1.0},
-]
-_l3["levels"][3]["loot_cells"] = {"1,3": "medkit", "7,3": "ammo_pack", "4,7": "ammo_rifle"}
+_l3["levels"][2]["loot_cells"] = {"6,13": "artifact_predel3"}
+_l3["levels"][2]["note_cells"] = {}
 
+# У лабы Предел-3 только два уровня: босс на втором, третий не используется.
+_l3["levels"].pop(3, None)
 _l3["notes"] = dict(NOTES_L3)
 _l3["note_author"] = "Воронцов"
-_l3["levels"][1]["note_cells"] = {"2,4": "doc_l3_1", "4,4": "doc_l3_2", "6,4": "doc_l3_3"}
-_l3["levels"][2]["note_cells"] = {"2,4": "doc_l3_4", "6,4": "doc_l3_5", "4,5": "doc_l3_6"}
 def _lab_def(lab_id: str = "limit1") -> dict[str, Any]:
     return LAB_DEFS[lab_id]
 
@@ -1971,6 +2019,13 @@ def lab_medkit(storage: Storage, telegram_id: int) -> ActionResult:
     )
 
 
+def _exit_door_cells(cfg: dict) -> list:
+    raw = cfg.get("exit_door") or (4, 0)
+    if raw and isinstance(raw[0], (list, tuple)):
+        return [(int(c[0]), int(c[1])) for c in raw]
+    return [(int(raw[0]), int(raw[1]))]
+
+
 def lab_interact(storage: Storage, telegram_id: int) -> ActionResult:
     """Обыск клетки: лут / записка / дверь уровня (переход, награда)."""
     session = get_lab_session(storage, telegram_id)
@@ -2053,9 +2108,9 @@ def lab_interact(storage: Storage, telegram_id: int) -> ActionResult:
             )
 
     # Дверь уровня.
-    door = tuple(cfg.get("exit_door") or (4, 0))
-    if pos == door:
-        return _try_enter_door(storage, session, turn_seq)
+    for door in _exit_door_cells(cfg):
+        if pos == door:
+            return _try_enter_door(storage, session, turn_seq)
 
     return _frame_result(session, telegram_id, "Здесь нечего искать.")
 
@@ -2093,10 +2148,9 @@ def _try_enter_door(storage: Storage, session: LabSession, turn_seq: int) -> Act
     if door_id not in session.opened_doors:
         session.opened_doors.append(door_id)
 
-    if session.level == 1:
-        return _enter_next_level(storage, session, 2, turn_seq)
-    if session.level == 2:
-        return _enter_next_level(storage, session, 3, turn_seq)
+    _next_level = session.level + 1
+    if _next_level in LAB_DEFS[session.lab_id]["levels"]:
+        return _enter_next_level(storage, session, _next_level, turn_seq)
     return _grant_level3_reward(storage, session, turn_seq)
 
 
@@ -2502,19 +2556,19 @@ def render_lab_frame(
                 canvas, draw, left=left, top=top, cell=cell,
                 text="ЗАПИСЬ", font=small, color=(225, 235, 250),
             )
-        door = tuple(cfg.get("exit_door") or (4, 0))
-        dx, dy = int(door[0]), int(door[1])
-        left = margin + dx * cell
-        top = margin + dy * cell
-        draw.rectangle(
-            (left + 3, top + 3, left + cell - 4, top + cell - 4),
-            outline=(80, 190, 230),
-            width=3,
-        )
-        _draw_cell_label(
-            canvas, draw, left=left, top=top, cell=cell,
-            text="ДВЕРЬ", font=small, color=(120, 210, 240),
-        )
+        for door in _exit_door_cells(cfg):
+            dx, dy = int(door[0]), int(door[1])
+            left = margin + dx * cell
+            top = margin + dy * cell
+            draw.rectangle(
+                (left + 3, top + 3, left + cell - 4, top + cell - 4),
+                outline=(80, 190, 230),
+                width=3,
+            )
+            _draw_cell_label(
+                canvas, draw, left=left, top=top, cell=cell,
+                text="ДВЕРЬ", font=small, color=(120, 210, 240),
+            )
 
     # Плашка врагов (живое HP).
     enemy_slots: list[EnemyHudSlot] = []
