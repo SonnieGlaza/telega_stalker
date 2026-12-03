@@ -811,7 +811,7 @@ _l3["levels"][1]["rooms"] = {}
 _l3["levels"][1]["room_cells"] = {}
 _l3["levels"][1]["cover"] = []
 _l3["levels"][1]["enemies"] = []
-_l3["levels"][1]["loot_cells"] = {"11,12": "predel3_key"}
+_l3["levels"][1]["loot_cells"] = {}
 _l3["levels"][1]["note_cells"] = {}
 
 # Этаж 2 (3-2): вход слева (1,5), артефакт (3,8)
