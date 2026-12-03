@@ -290,9 +290,10 @@ def trader_buy_categories_keyboard() -> InlineKeyboardMarkup:
     return barkeep_menu_keyboard()
 
 
-def barkeep_menu_keyboard() -> InlineKeyboardMarkup:
+def barkeep_menu_keyboard(errand_row: list[InlineKeyboardButton] | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
+        *([errand_row] if errand_row else []),
             [InlineKeyboardButton(text="🍽 Еда и вода", callback_data="trade:barkeep:food:0")],
             [InlineKeyboardButton(text="🛠 Прочее", callback_data="trade:barkeep:gear:0")],
             [InlineKeyboardButton(text="🦺 Броня", callback_data="trade:barkeep:armor:0")],
@@ -303,9 +304,10 @@ def barkeep_menu_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def medic_menu_keyboard() -> InlineKeyboardMarkup:
+def medic_menu_keyboard(errand_row: list[InlineKeyboardButton] | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
+        *([errand_row] if errand_row else []),
             [InlineKeyboardButton(text="💊 Аптечки и антирад", callback_data="trade:medic:buy:0")],
             [InlineKeyboardButton(text="💉 Лечение (бесплатно)", callback_data="trade:medic:heal")],
             [InlineKeyboardButton(text="⭐ Ассортимент", callback_data="trade:upgrade:medic")],
@@ -316,6 +318,7 @@ def medic_menu_keyboard() -> InlineKeyboardMarkup:
 
 def tech_menu_keyboard(*, can_buy_upgrade: bool = True, can_buy_artifact_slot: bool = False) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
+        *([errand_row] if errand_row else []),
         [InlineKeyboardButton(text="Ремонт оружия", callback_data="repair:weapon")],
         [InlineKeyboardButton(text="Ремонт брони", callback_data="repair:armor")],
         [InlineKeyboardButton(text="Ремонт грузовика", callback_data="repair:truck")],
@@ -343,6 +346,7 @@ def tech_menu_keyboard(*, can_buy_upgrade: bool = True, can_buy_artifact_slot: b
     rows.append([InlineKeyboardButton(text="🔧 Ремонт артефактов", callback_data="tech:repair:artifacts")])
     rows.append([InlineKeyboardButton(text="🔬 Крафт из мусора", callback_data="tech:craft:menu")])
     rows.append([InlineKeyboardButton(text="🧩 Собрать «Предел» (3 части)", callback_data="tech:craft:predel")])
+    rows.append([InlineKeyboardButton(text="🧩 Конструктор снаряжения", callback_data="tech:gear:menu")])
     rows.append([InlineKeyboardButton(text="💨 Закись азота (N2O)", callback_data="trade:tech:buy:0")])
     rows.append([InlineKeyboardButton(text="🛡 Страховка артов (8000 RU)", callback_data="tech:insurance:buy")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад к торговцу", callback_data="trade:menu:root")])
@@ -829,6 +833,18 @@ def stash_hunt_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def stash_combat_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Быстрый удар", callback_data="sthunt:attack:fast"),
+                InlineKeyboardButton(text="Сильный удар", callback_data="sthunt:attack:strong"),
+            ],
+            [InlineKeyboardButton(text="Отступить", callback_data="sthunt:flee")],
+        ]
+    )
+
+
 def lab_combat_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -899,6 +915,15 @@ def tech_craft_junk_keyboard(
         else:
             cb = f"tech:craft:b:{first_key}:{key}"
         rows.append([InlineKeyboardButton(text=f"{title} ×{amount}", callback_data=cb)])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад к технику", callback_data="trade:vendor:tech")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def gear_constructor_keyboard(blueprints: list[tuple[str, str, bool]]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for bp_key, label, ready in blueprints:
+        mark = "✅ " if ready else ""
+        rows.append([InlineKeyboardButton(text=mark + label, callback_data=f"tech:gear:build:{bp_key}")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад к технику", callback_data="trade:vendor:tech")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -2301,4 +2326,38 @@ def clan_quest_keyboard(*, can_claim: bool) -> InlineKeyboardMarkup:
     if can_claim:
         rows.append([InlineKeyboardButton(text="🎁 Забрать награду", callback_data="clanquest:claim")])
     rows.append([InlineKeyboardButton(text="🔄 Обновить", callback_data="clanquest:open")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def vendor_errand_row(
+    vendor: str,
+    *,
+    active_vendor: str | None = None,
+    cooldown_ready_at=None,
+) -> list[InlineKeyboardButton]:
+    "Кнопка поручения торговца с текстом по состоянию."
+    if active_vendor == vendor:
+        text = "📋 Поручение: сдать"
+    elif active_vendor:
+        text = "📋 Поручение (занято)"
+    elif cooldown_ready_at is not None:
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        left = max(1, int((cooldown_ready_at - now).total_seconds()))
+        hrs = left // 3600
+        text = f"⏳ Поручение (через {hrs} ч)"
+    else:
+        text = "📋 Взять поручение"
+    return [InlineKeyboardButton(text=text, callback_data=f"errand:open:{vendor}")]
+
+def errand_menu_keyboard(vendor: str, *, has_active: bool, can_turnin: bool) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if has_active:
+        if can_turnin:
+            rows.append([InlineKeyboardButton(text="✅ Сдать поручение", callback_data=f"errand:turnin:{vendor}")])
+        rows.append([InlineKeyboardButton(text="✖️ Отказаться", callback_data=f"errand:cancel:{vendor}")])
+    else:
+        rows.append([InlineKeyboardButton(text="📋 Взять поручение", callback_data=f"errand:take:{vendor}")])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад к торговцу", callback_data=f"trade:vendor:{vendor}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)

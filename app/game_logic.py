@@ -224,6 +224,7 @@ SHOP_ITEMS: dict[str, dict[str, int | str]] = {
     "ammo_rifle": {"name": "Патроны (винтовочные)", "buy_price": 120, "sell_price": 48},
     "ammo_gauss": {"name": "Элементы для гаусса", "buy_price": 300, "sell_price": 120},
     "ammo_pack": {"name": "Патроны", "buy_price": 53, "sell_price": 24},
+    "predel3_key": {"name": "Ключ-карта Предела-3", "buy_price": 0, "sell_price": 0},
     "artifact": {"name": "Артефакт Зоны", "buy_price": 0, "sell_price": 5000},
     "artifact_power": {"name": "Арт «Сила»", "buy_price": 0, "sell_price": 1100},
     "artifact_vitality": {"name": "Арт «Живучесть»", "buy_price": 0, "sell_price": 1100},
@@ -571,6 +572,7 @@ ITEM_LABELS = {
     "ammo_rifle": "Патроны (винтовочные)",
     "ammo_gauss": "Элементы для гаусса",
     "ammo_pack": "Патроны",
+    "predel3_key": "Ключ-карта Предела-3",
     "artifact": "Артефакт Зоны",
     "artifact_power": "Арт «Сила»",
     "artifact_vitality": "Арт «Живучесть»",
@@ -582,6 +584,13 @@ ITEM_LABELS = {
     "artifact_junk_stone": "Аномальный камень",
     "artifact_junk_fog": "Сгусток тумана",
     "artifact_junk_splinter": "Осколок",
+    "part_barrel": "Ствол",
+    "part_receiver": "Затворная группа",
+    "part_stock": "Приклад",
+    "part_trigger": "Спусковой механизм",
+    "part_frame": "Каркас брони",
+    "part_plates": "Бронеплиты",
+    "part_filter": "Фильтр дыхания",
     "mutant_tail": "Хвост мутанта",
     "mutant_claw": "Коготь мутанта",
     "mutant_fang": "Клык мутанта",
@@ -708,10 +717,10 @@ ARTIFACT_SEARCH_ENERGY_COST = 10
 ARTIFACT_EQUIP_BONUSES: dict[str, dict[str, int]] = {
     "Артефакт Зоны": {"power": 2, "hp": 0},
     "Артефакт": {"power": 2, "hp": 0},  # старые сейвы
-    "Арт «Сила»": {"power": 1, "hp": 0},
-    "Арт «Живучесть»": {"power": 1, "hp": 10},
-    "Арт «Антирад»": {"power": 2, "hp": 0},
-    "Артефакт «Предел»": {"power": 0, "hp": 20},
+    "Арт «Сила»": {"power": 1, "hp": 0, "loot_chance": 6},
+    "Арт «Живучесть»": {"power": 1, "hp": 10, "income": 5},
+    "Арт «Антирад»": {"power": 2, "hp": 0, "loot_chance": 4},
+    "Артефакт «Предел»": {"power": 0, "hp": 20, "income": 8},
 }
 ARTIFACT_ENERGY_REGEN_NAMES = frozenset({"Артефакт Зоны", "Артефакт"})
 # Пассивная очистка радиации (−1 раз в N минут), пока арт экипирован.
@@ -740,8 +749,9 @@ ARTIFACT_NAME_TO_INVENTORY: dict[str, str] = {
 ARTIFACT_DROP_KEYS = ("artifact", "artifact_power", "artifact_vitality", "artifact_antirad", "artifact_predel")
 ARTIFACT_EQUIP_SLOT_KEYS: tuple[str, ...] = ("artifact", "artifact_2", "artifact_3")
 MAX_ARTIFACT_EQUIP_SLOTS = 3
-# База ячеек от тира брони (тайник/ассортимент): T1–T2 без артов, T3=1, T4+=2.
-ARTIFACT_BASE_SLOTS_BY_ARMOR_TIER: dict[int, int] = {1: 0, 2: 0, 3: 1, 4: 2, 5: 2}
+MAX_ARTIFACT_SLOT_UPGRADE_LEVELS = 2
+# База ячеек от тира брони (тайник/ассортимент): по умолчанию 1, броня T4+ даёт 2, прокачка техника +1 (макс. 3).
+ARTIFACT_BASE_SLOTS_BY_ARMOR_TIER: dict[int, int] = {1: 1, 2: 1, 3: 1, 4: 2, 5: 2}
 ARTIFACT_JUNK_KEYS = (
     "artifact_junk_slime",
     "artifact_junk_bolt",
@@ -1489,6 +1499,8 @@ QUEST_FAIL_PENALTY_RANGE: dict[str, tuple[int, int]] = {
 
 RAID_ARTIFACT_MIN_ENEMY_POWER = 35
 RAID_ARTIFACT_DROP_CHANCE = 5  # % шанс арта участнику при успехе (NPC ≥ порога)
+RAID_LAIR_PERSONAL_PAY = 120
+RAID_DEPOT_PERSONAL_PAY = 90
 WAR_MIN_FACTION_MEMBERS = 3
 MAX_FACTION_ALLIANCES = 2
 
@@ -1771,20 +1783,25 @@ def armor_base_artifact_slots(armor_name: str) -> int:
     return int(ARTIFACT_BASE_SLOTS_BY_ARMOR_TIER.get(armor_gear_tier(armor_name), 0))
 
 
-def has_purchased_artifact_slot_upgrade(character: Character) -> bool:
-    """Куплена ли у техника доп. ячейка (+1 к базе брони)."""
+def artifact_slot_upgrade_level(character: Character) -> int:
+    """Number of purchased artifact-slot upgrades (0..MAX)."""
+    level = 0
     raw_upgrade = character.equipment.get("artifact_slot_upgrade")
     try:
-        if int(raw_upgrade or 0) >= 1:
-            return True
+        level = max(level, int(raw_upgrade or 0))
     except (TypeError, ValueError):
         pass
-    # Legacy: раньше artifact_slots=2 означало купленный апгрейд.
     raw = character.equipment.get("artifact_slots")
     try:
-        return int(raw or 1) >= 2
+        level = max(level, int(raw or 1) - 1)
     except (TypeError, ValueError):
-        return False
+        pass
+    return max(0, min(MAX_ARTIFACT_SLOT_UPGRADE_LEVELS, level))
+
+
+def has_purchased_artifact_slot_upgrade(character: Character) -> bool:
+    """Whether at least one slot upgrade was purchased."""
+    return artifact_slot_upgrade_level(character) >= 1
 
 
 def has_extra_artifact_slot(character: Character) -> bool:
@@ -1796,7 +1813,7 @@ def max_artifact_slots(character: Character) -> int:
     """Сколько артов можно надеть: база брони + апгрейд техника, макс. 3."""
     armor_name = str(character.equipment.get("armor", "Куртка новичка") or "Куртка новичка")
     base = armor_base_artifact_slots(armor_name)
-    bonus = 1 if has_purchased_artifact_slot_upgrade(character) else 0
+    bonus = artifact_slot_upgrade_level(character)
     return max(0, min(MAX_ARTIFACT_EQUIP_SLOTS, base + bonus))
 
 
@@ -4394,7 +4411,13 @@ def apply_contract_mission_success(
         label = TRANSPORT_QUEST_REWARD_LABELS.get(arrived_transport, arrived_transport)
         transport_note = f" ×{transport_mult:g} {label}"
         storage.consume_last_arrival_transport(telegram_id)
-    reward = max(1, int(round(base_reward * ru_mult)))
+    income_mult = 1.0
+    try:
+        from app.artifact_features import scaled_artifact_income_mult
+        income_mult = scaled_artifact_income_mult(updated)
+    except Exception:
+        income_mult = 1.0
+    reward = max(1, int(round(base_reward * ru_mult * income_mult)))
     storage.change_money(telegram_id, reward)
     _add_rating(storage, telegram_id, rating_success)
     storage.add_player_stat(telegram_id, "quests_completed", 1)
@@ -5501,12 +5524,14 @@ def buy_item(storage: Storage, telegram_id: int, item_key: str, amount: int = 1)
             storage.change_money(telegram_id, total_price)
         return result
     if item_key == "artifact_slot":
-        if has_purchased_artifact_slot_upgrade(character):
+        lvl = artifact_slot_upgrade_level(character)
+        if lvl >= MAX_ARTIFACT_SLOT_UPGRADE_LEVELS:
             storage.change_money(telegram_id, total_price)
-            return ActionResult(False, "Дополнительная ячейка артефакта уже установлена.")
+            return ActionResult(False, "Все доступные ячейки артефактов уже установлены (максимум).")
+        new_lvl = lvl + 1
         storage.update_equipment_fields(
             telegram_id,
-            {"artifact_slot_upgrade": 1, "artifact_slots": 2},
+            {"artifact_slot_upgrade": new_lvl, "artifact_slots": 1 + new_lvl},
         )
         storage.add_player_stat(telegram_id, "trades_done", 1)
         _add_rating(storage, telegram_id, RATING_REWARD["trade_action"])
@@ -5514,10 +5539,10 @@ def buy_item(storage: Storage, telegram_id: int, item_key: str, amount: int = 1)
         slots_now = max_artifact_slots(updated) if updated is not None else 1
         return ActionResult(
             True,
-            "Техник поставил доп. ячейку под артефакт (+1 к ячейкам брони).\n"
-            f"Сейчас доступно ячеек: {slots_now}/{MAX_ARTIFACT_EQUIP_SLOTS} "
-            "(T1–T2: 0, T3: 1, T4+: 2, улучшение: +1).",
+            f"Техник поставил доп. ячейку под артефакт (уровень {new_lvl}/{MAX_ARTIFACT_SLOT_UPGRADE_LEVELS}).\n"
+            f"Сейчас доступно ячеек: {slots_now}/{MAX_ARTIFACT_EQUIP_SLOTS}.",
         )
+
 
     storage.add_item(telegram_id, item_key, qty)
     if qty == 1:
@@ -5945,15 +5970,38 @@ def _artifact_bonus_short(artifact_name: str) -> str:
             f"+{power} сила, −{ARTIFACT_RAD_CLEANSE_AMOUNT} рад./"
             f"{ARTIFACT_RAD_CLEANSE_INTERVAL_MINUTES} мин"
         )
-    bonus = ARTIFACT_EQUIP_BONUSES.get(artifact_name, {})
+    try:
+        from app.artifact_features import artifact_bonus_entry
+        bonus = artifact_bonus_entry(artifact_name)
+    except Exception:
+        bonus = ARTIFACT_EQUIP_BONUSES.get(artifact_name, {})
+    parts: list[str] = []
     power = int(bonus.get("power", 0))
     hp = int(bonus.get("hp", 0))
-    parts: list[str] = []
+    armor = int(bonus.get("armor", 0))
+    loot = int(bonus.get("loot_chance", 0))
+    income = int(bonus.get("income", 0))
+    energy_regen = int(bonus.get("energy_regen", 0))
+    hp_regen = int(bonus.get("hp_regen", 0))
+    cleanse = int(bonus.get("cleanse_power", 0))
     if power:
         parts.append(f"+{power} сила")
     if hp:
         parts.append(f"+{hp} HP")
+    if armor:
+        parts.append(f"+{armor} защита")
+    if loot:
+        parts.append(f"+{loot}% лут")
+    if income:
+        parts.append(f"+{income}% доход")
+    if energy_regen:
+        parts.append(f"+{energy_regen}% энергия")
+    if hp_regen:
+        parts.append(f"+{hp_regen} HP/мин")
+    if cleanse:
+        parts.append(f"очистка рад. {cleanse}")
     return ", ".join(parts) if parts else "без бонуса"
+
 
 
 def build_equip_root_text(character: Character) -> tuple[str, list[tuple[str, str, int]]]:
@@ -6421,7 +6469,7 @@ def equip_artifact(
         return ActionResult(
             False,
             "На этой броне нет ячеек под артефакты.\n"
-            "Нужна броня T3 (1 ячейка) или T4+ (2 ячейки); улучшение у техника даёт ещё +1 (макс. 3).",
+            "По умолчанию 1 ячейка; броня T4+ даёт 2; улучшение у техника +1 (макс. 3).",
         )
 
     slot_keys = ARTIFACT_EQUIP_SLOT_KEYS[:cap]

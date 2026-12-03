@@ -48,6 +48,7 @@ from app.stash_hunt import (
     abandon_stash_hunt,
     get_stash_session,
     move_stash_hunt,
+    stash_combat_action,
     render_stash_frame,
     render_stash_for_player,
     stash_status_caption,
@@ -400,6 +401,7 @@ from app.keyboards import (
     lab_transition_keyboard,
     lab_ambush_choice_keyboard,
     artifact_hunt_keyboard,
+    stash_combat_keyboard,
     stash_hunt_keyboard,
     quest_mission_keyboard,
     smuggle_mission_keyboard,
@@ -436,6 +438,8 @@ from app.keyboards import (
     tech_menu_keyboard,
     tech_supplies_keyboard,
     vendor_upgrade_keyboard,
+    vendor_errand_row,
+    errand_menu_keyboard,
     trader_sell_categories_keyboard,
     trader_sell_armor_keyboard,
     trader_sell_consumables_keyboard,
@@ -2802,22 +2806,14 @@ async def show_death_screen(
     plain = _plain_death_text(text)
     sent_msg: Message | None = None
     if isinstance(message_or_callback, CallbackQuery) and message_or_callback.message is not None:
-        sent_msg = await message_or_callback.message.answer(plain, parse_mode=None)
-    elif isinstance(message_or_callback, Message):
-        sent_msg = await message_or_callback.answer(plain, parse_mode=None)
-    await _finalize_death_delivery(storage, player.telegram_id, sent_msg is not None)
-    if sent_msg is not None:
-        respawned = await _auto_respawn_after_death(
-            sent_msg.bot,
-            player.telegram_id,
-            message=sent_msg,
+        sent_msg = await message_or_callback.message.answer(
+            plain, reply_markup=dead_character_keyboard(), parse_mode=None
         )
-        if not respawned:
-            await sent_msg.answer(
-                _DEATH_FALLBACK_TEXT,
-                reply_markup=dead_character_keyboard(),
-                parse_mode=None,
-            )
+    elif isinstance(message_or_callback, Message):
+        sent_msg = await message_or_callback.answer(
+            plain, reply_markup=dead_character_keyboard(), parse_mode=None
+        )
+    await _finalize_death_delivery(storage, player.telegram_id, sent_msg is not None)
 
 
 class GroupChatMiddleware(BaseMiddleware):
@@ -3379,7 +3375,7 @@ async def show_buy_menu(callback: CallbackQuery) -> None:
             callback.from_user.id,
             _vendor_intro(storage, callback.from_user.id, "barkeep"),
         ),
-        barkeep_menu_keyboard(),
+        barkeep_menu_keyboard(_errand_row_for(storage, callback.from_user.id, "barkeep")),
     )
 
 
@@ -3392,7 +3388,7 @@ async def show_barkeep(callback: CallbackQuery) -> None:
             callback.from_user.id,
             _vendor_intro(storage, callback.from_user.id, "barkeep"),
         ),
-        barkeep_menu_keyboard(),
+        barkeep_menu_keyboard(_errand_row_for(storage, callback.from_user.id, "barkeep")),
     )
 
 
@@ -3405,7 +3401,7 @@ async def show_medic(callback: CallbackQuery) -> None:
             callback.from_user.id,
             _vendor_intro(storage, callback.from_user.id, "medic"),
         ),
-        medic_menu_keyboard(),
+        medic_menu_keyboard(_errand_row_for(storage, callback.from_user.id, "medic")),
     )
 
 
@@ -3417,24 +3413,117 @@ async def medic_heal_callback(callback: CallbackQuery) -> None:
     await reply_action_result(callback, result.text)
 
 
+@router.callback_query(F.data.startswith("errand:open:"))
+async def errand_open_callback(callback: CallbackQuery) -> None:
+    vendor = (callback.data or "").split(":")[-1]
+    from app.vendor_errands import get_active_errand, errand_cooldown_ready_at, errand_summary, _item_label
+    storage = get_storage()
+    player = storage.get_character(callback.from_user.id, refresh_energy=False)
+    if player is None:
+        await callback.answer("Сначала создай персонажа.", show_alert=True)
+        return
+    active = get_active_errand(storage, callback.from_user.id)
+    lines = []
+    if active and str(active.get("vendor")) == vendor:
+        item_key = str(active.get("item_key"))
+        need = int(active.get("need") or 1)
+        have = int((getattr(player, "inventory", None) or {}).get(item_key, 0))
+        lines.append("📋 Активное поручение:")
+        lines.append(errand_summary(active))
+        lines.append(f"У тебя: {_item_label(item_key)} ×{have} из {need}.")
+        can_turnin = have >= need
+        has_active = True
+    elif active:
+        lines.append("📋 У тебя уже есть поручение у другого торговца. Сначала закрой его.")
+        has_active = False
+        can_turnin = False
+    else:
+        ready = errand_cooldown_ready_at(storage, callback.from_user.id, vendor)
+        if ready is not None:
+            from datetime import datetime, timezone
+            left = max(1, int((ready - datetime.now(timezone.utc)).total_seconds()))
+            hrs = left // 3600
+            mins = (left % 3600) // 60
+            lines.append(f"⏳ Этот торговец выдаст новое поручение через {hrs} ч {mins} мин.")
+            has_active = False
+            can_turnin = False
+        else:
+            lines.append("📋 Торговец готов дать поручение: принеси нужные предметы и получи награду.")
+            has_active = False
+            can_turnin = False
+    await edit_menu_message(callback, chr(10).join(lines), errand_menu_keyboard(vendor, has_active=has_active, can_turnin=can_turnin))
+
+
+@router.callback_query(F.data.startswith("errand:take:"))
+async def errand_take_callback(callback: CallbackQuery) -> None:
+    vendor = (callback.data or "").split(":")[-1]
+    from app.vendor_errands import take_errand
+    result = take_errand(get_storage(), callback.from_user.id, vendor)
+    await reply_action_result(callback, result.text, ephemeral=not result.ok)
+    if result.ok:
+        await errand_open_callback(callback)
+
+
+@router.callback_query(F.data.startswith("errand:turnin:"))
+async def errand_turnin_callback(callback: CallbackQuery) -> None:
+    vendor = (callback.data or "").split(":")[-1]
+    from app.vendor_errands import turn_in_errand
+    result = turn_in_errand(get_storage(), callback.from_user.id)
+    await reply_action_result(callback, result.text)
+    await errand_open_callback(callback)
+
+
+@router.callback_query(F.data.startswith("errand:cancel:"))
+async def errand_cancel_callback(callback: CallbackQuery) -> None:
+    vendor = (callback.data or "").split(":")[-1]
+    from app.vendor_errands import cancel_errand
+    result = cancel_errand(get_storage(), callback.from_user.id)
+    await reply_action_result(callback, result.text)
+    await errand_open_callback(callback)
+
+
+def _tech_gear_hint(storage, telegram_id: int) -> str:
+    try:
+        player = storage.get_character(telegram_id, refresh_energy=False)
+        if player is None:
+            return ""
+        from app.gear_constructor import gear_constructor_hint
+        hint = gear_constructor_hint(player)
+        if not hint:
+            return ""
+        return chr(10) + chr(10) + hint
+    except Exception:
+        return ""
+
+
 @router.callback_query(F.data == "trade:vendor:tech")
 async def show_tech(callback: CallbackQuery) -> None:
     storage = get_storage()
     from app.vendors import vendor_item_is_unlocked
-    from app.game_logic import has_extra_artifact_slot
+    from app.game_logic import artifact_slot_upgrade_level, MAX_ARTIFACT_SLOT_UPGRADE_LEVELS
 
     can_upgrade = vendor_item_is_unlocked(storage, callback.from_user.id, "armor_upgrade")
     can_slot = vendor_item_is_unlocked(storage, callback.from_user.id, "artifact_slot")
     player = storage.get_character(callback.from_user.id, refresh_energy=False)
-    already_slot = has_extra_artifact_slot(player) if player is not None else False
+    slots_maxed = (artifact_slot_upgrade_level(player) >= MAX_ARTIFACT_SLOT_UPGRADE_LEVELS) if player is not None else False
     await edit_menu_message(
         callback,
         _trader_text(
             callback.from_user.id,
             _vendor_intro(storage, callback.from_user.id, "tech"),
-        ),
-        tech_menu_keyboard(can_buy_upgrade=can_upgrade, can_buy_artifact_slot=can_slot and not already_slot),
+        )
+        + _tech_gear_hint(storage, callback.from_user.id),
+        tech_menu_keyboard(can_buy_upgrade=can_upgrade, can_buy_artifact_slot=can_slot and not slots_maxed, errand_row=_errand_row_for(storage, callback.from_user.id, "tech")),
     )
+
+
+def _errand_row_for(storage, telegram_id: int, vendor: str):
+    from app.vendor_errands import get_active_errand, errand_cooldown_ready_at
+    from app.keyboards import vendor_errand_row
+    active = get_active_errand(storage, telegram_id)
+    active_vendor = str(active.get("vendor")) if active else None
+    ready = errand_cooldown_ready_at(storage, telegram_id, vendor)
+    return vendor_errand_row(vendor, active_vendor=active_vendor, cooldown_ready_at=ready)
 
 
 def _vendor_intro(storage, telegram_id: int, vendor: str) -> str:
@@ -3662,16 +3751,17 @@ async def show_buy_repair(callback: CallbackQuery) -> None:
     can_upgrade = vendor_item_is_unlocked(storage, callback.from_user.id, "armor_upgrade")
     can_slot = vendor_item_is_unlocked(storage, callback.from_user.id, "artifact_slot")
     player = storage.get_character(callback.from_user.id, refresh_energy=False)
-    from app.game_logic import has_extra_artifact_slot
+    from app.game_logic import artifact_slot_upgrade_level, MAX_ARTIFACT_SLOT_UPGRADE_LEVELS
 
-    already_slot = has_extra_artifact_slot(player) if player is not None else False
+    slots_maxed = (artifact_slot_upgrade_level(player) >= MAX_ARTIFACT_SLOT_UPGRADE_LEVELS) if player is not None else False
     await edit_menu_message(
         callback,
         _trader_text(
             callback.from_user.id,
             _vendor_intro(storage, callback.from_user.id, "tech"),
-        ),
-        tech_menu_keyboard(can_buy_upgrade=can_upgrade, can_buy_artifact_slot=can_slot and not already_slot),
+        )
+        + _tech_gear_hint(storage, callback.from_user.id),
+        tech_menu_keyboard(can_buy_upgrade=can_upgrade, can_buy_artifact_slot=can_slot and not slots_maxed, errand_row=_errand_row_for(storage, callback.from_user.id, "tech")),
     )
 
 
@@ -3995,6 +4085,36 @@ async def tech_craft_predel_callback(callback: CallbackQuery) -> None:
     from app.artifact_features import combine_predel_artifact
 
     result = combine_predel_artifact(get_storage(), callback.from_user.id)
+    await reply_action_result(callback, result.text)
+@router.callback_query(F.data == "tech:gear:menu")
+async def tech_gear_menu_callback(callback: CallbackQuery) -> None:
+    storage = get_storage()
+    player = storage.get_character(callback.from_user.id, refresh_energy=False)
+    if player is None:
+        await callback.answer("Сначала создай персонажа.", show_alert=True)
+        return
+    from app.gear_constructor import GEAR_BLUEPRINTS, blueprint_label, can_assemble_blueprint, GEAR_PART_KEYS
+    from app.game_logic import ITEM_LABELS
+    from app.keyboards import gear_constructor_keyboard
+    sep = ", "
+    mult = chr(215)
+    parts_line = sep.join(ITEM_LABELS.get(k, k) + " " + mult + str(int(player.inventory.get(k, 0))) for k in GEAR_PART_KEYS if int(player.inventory.get(k, 0)) > 0)
+    if not parts_line:
+        parts_line = "нет деталей"
+    blueprints = [(bp, blueprint_label(bp), can_assemble_blueprint(player, bp)) for bp in GEAR_BLUEPRINTS]
+    head = chr(129513) + " Конструктор снаряжения"
+    body1 = "Собери оружие или броню из деталей. Детали падают с врагов."
+    body2 = "Твои детали: " + parts_line
+    body3 = "Выбери чертёж:"
+    text = nl.join([head, body1, "", body2, "", body3])
+    await edit_menu_message(callback, text, gear_constructor_keyboard(blueprints))
+
+
+@router.callback_query(F.data.startswith("tech:gear:build:"))
+async def tech_gear_build_callback(callback: CallbackQuery) -> None:
+    bp_key = (callback.data or "").split(":", maxsplit=3)[3]
+    from app.gear_constructor import assemble_gear
+    result = assemble_gear(get_storage(), callback.from_user.id, bp_key)
     await reply_action_result(callback, result.text)
 
 
@@ -4998,7 +5118,7 @@ async def _send_battle_death_notice(
         killer_name=killer_name,
     )
     append_death_log_once(storage, user_id, text)
-    sent = await _deliver_death_screen(bot, user_id, text, None, callback=callback)
+    sent = await _deliver_death_screen(bot, user_id, text, dead_character_keyboard(), callback=callback)
     if not sent:
         sent = await _force_death_keyboard_delivery(
             bot,
@@ -5007,20 +5127,6 @@ async def _send_battle_death_notice(
             text=text,
         )
     await _finalize_death_delivery(storage, user_id, sent)
-    if sent:
-        respawned = await _auto_respawn_after_death(
-            bot,
-            user_id,
-            callback=callback,
-            message=message,
-        )
-        if not respawned:
-            await _force_death_keyboard_delivery(
-                bot,
-                user_id,
-                callback=callback,
-                text=text,
-            )
     return sent
 
 
@@ -7326,10 +7432,11 @@ async def _send_or_edit_stash_frame(
     image_bytes: bytes,
     caption: str,
     note: str | None = None,
+    combat: bool = False,
 ) -> None:
     media = BufferedInputFile(image_bytes, filename="stash_hunt.png")
     text = caption if not note else f"{caption}\n\n{note}"
-    markup = stash_hunt_keyboard()
+    markup = stash_combat_keyboard() if combat else stash_hunt_keyboard()
     try:
         if callback.message and callback.message.photo:
             await callback.message.edit_media(
@@ -7451,6 +7558,27 @@ async def stash_hunt_callback(callback: CallbackQuery) -> None:
                 callback,
                 image_bytes=image,
                 caption=stash_status_caption(session, player),
+                combat=bool(session.combat),
+            )
+            return
+
+        if action == "flee" or action.startswith("attack:"):
+            sub = action.removeprefix("attack:") if action.startswith("attack:") else "flee"
+            result = stash_combat_action(storage, telegram_id, sub)
+            payload = result.payload or {}
+            if payload.get("stash_dead"):
+                await _handle_quest_mission_death_callback(callback, telegram_id, payload, fallback_text=result.text)
+                return
+            image = payload.get("stash_image")
+            if not image:
+                await reply_action_result(callback, result.text, ephemeral=True)
+                return
+            await _send_or_edit_stash_frame(
+                callback,
+                image_bytes=image,
+                caption=str(payload.get("caption") or ""),
+                note=str(payload.get("move_note") or result.text),
+                combat=bool(payload.get("stash_combat")),
             )
             return
 
@@ -7480,6 +7608,7 @@ async def stash_hunt_callback(callback: CallbackQuery) -> None:
             image_bytes=image,
             caption=str(payload.get("caption") or ""),
             note=str(payload.get("move_note") or result.text),
+            combat=bool(payload.get("stash_combat")),
         )
     except Exception:
         logger.exception("Stash hunt callback failed for %s action=%s", telegram_id, action)

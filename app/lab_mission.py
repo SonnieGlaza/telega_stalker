@@ -27,6 +27,7 @@ from app.artifact_hunt import _load_location_thumb, _paste_circle, _paste_rounde
 from app.combat_loot import grant_combat_loot
 from app.death_flavor import encounter_phrase_for_kind, killer_label_for_kind
 from app.enemy_hud import EnemyHudSlot, default_hp_for_kind, draw_enemy_hud
+from app.lab_notes_data import NOTES_L2, NOTES_L3
 from app.game_logic import (
     ITEM_LABELS,
     ActionResult,
@@ -625,7 +626,11 @@ LAB_DEFS["limit2"] = _lab_variant(
 # Зелёная карта (limit2_level2.jpg) — уровень 2: круглый зал с колбами,
 # босс-бюрер, лут и артефакт «Предел» (пометка «Арт» на карте).
 _l2 = LAB_DEFS["limit2"]
-_l2["notes"] = dict(NOTE_LIMIT2_DOCS)
+_l2["notes"] = dict(NOTES_L2)
+_l2["note_author"] = "Воронцов"
+_l2["levels"][1]["note_cells"] = {"2,1": "doc_l2_1", "7,1": "doc_l2_2", "5,2": "doc_l2_3"}
+_l2["levels"][2]["note_cells"] = {"2,4": "doc_l2_4", "6,4": "doc_l2_5", "4,6": "doc_l2_6"}
+
 
 # Уровень 1: вместо охраны Монолита — семь зомбированных (HP 70), сбились кучкой
 # в круглом зале слева. Ходьба размечена по реальному полу карты (сетка 9×9,
@@ -766,6 +771,36 @@ LAB_DEFS["limit3"] = _lab_variant(
 )
 
 
+_l3 = LAB_DEFS["limit3"]
+_l3["levels"][1]["walkable"] = _room(1, 8, 2, 7) + _corridor() + [(4, 8), (4, 0)]
+_l3["levels"][1]["spawn"] = (4, 8)
+_l3["levels"][1]["exit_door"] = (4, 0)
+_l3["levels"][1]["door_lock"] = {"type": "none"}
+_l3["levels"][1]["rooms"] = {"hall": "hostile"}
+_l3["levels"][1]["room_cells"] = {"hall": _room(1, 8, 2, 7)}
+_l3["levels"][1]["cover"] = [(2, 4), (6, 4)]
+
+
+_l3["levels"][1]["enemies"] = [
+    {"pos": (2, 3), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
+    {"pos": (6, 3), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
+    {"pos": (3, 5), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
+    {"pos": (5, 5), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
+    {"pos": (2, 6), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
+    {"pos": (6, 6), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0},
+]
+_l3["levels"][1]["loot_cells"] = {"1,3": "medkit", "7,3": "ammo_pack", "2,5": "ammo_rifle", "6,5": "medkit", "4,6": "ammo_pistol"}
+_l3["levels"][1]["note_cells"] = {"3,2": "doc_l3_1", "5,2": "doc_l3_2"}
+_l3["levels"][3]["door_lock"] = {"type": "boss_kill"}
+_l3["levels"][3]["enemies"] = [
+    {"pos": (4, 2), "type": "mutant", "kind": "poltergeist", "hp": 600, "damage_mult": 1.0},
+]
+_l3["levels"][3]["loot_cells"] = {"1,3": "medkit", "7,3": "ammo_pack", "4,7": "ammo_rifle"}
+
+_l3["notes"] = dict(NOTES_L3)
+_l3["note_author"] = "Воронцов"
+_l3["levels"][1]["note_cells"] = {"2,4": "doc_l3_1", "4,4": "doc_l3_2", "6,4": "doc_l3_3"}
+_l3["levels"][2]["note_cells"] = {"2,4": "doc_l3_4", "6,4": "doc_l3_5", "4,5": "doc_l3_6"}
 def _lab_def(lab_id: str = "limit1") -> dict[str, Any]:
     return LAB_DEFS[lab_id]
 
@@ -1259,6 +1294,13 @@ def _mutant_attack_damage(
 ) -> tuple[int, str]:
     """Урон мутанта: база → mutant_damage_multiplier → apply_incoming_damage → × damage_mult."""
     side = relative_attack_side(session.player_facing, session.player, pos)
+    if kind == "poltergeist":
+        dist = manhattan_distance(pos, session.player)
+        mg = 15 if dist >= 4 else 9
+        if character is not None:
+            mg = apply_incoming_damage(mg, character, min_damage=1)
+        mg = max(1, int(round(mg * mult)))
+        return mg, side
     base_lo, base_hi = LAB_MUTANT_BASE_DAMAGE
     raw = random.randint(base_lo, base_hi)
     raw = max(1, int(raw * mutant_damage_multiplier(kind, side, session.enemy_kinds)))
@@ -1641,6 +1683,10 @@ def start_lab(storage: Storage, telegram_id: int, lab_id: str = "limit1") -> Act
     lab_cfg = _lab_def(lab_id)
     if player.location != lab_cfg["location"]:
         return ActionResult(False, f"Лаборатория доступна только из «{lab_cfg['location']}».")
+    if lab_id == "limit3":
+        _have_key = int(player.inventory.get("predel3_key", 0))
+        if _have_key <= 0:
+            return ActionResult(False, "Вход в «Предел-3» закрыт. Нужен «Ключ-карта Предела-3» — его изредка выбрасывает из обломков упавшего вертолёта.")
 
     from app.player_busy import player_busy_reason
 
@@ -1651,6 +1697,8 @@ def start_lab(storage: Storage, telegram_id: int, lab_id: str = "limit1") -> Act
     if not storage.spend_energy(telegram_id, LAB_ENERGY_COST):
         return ActionResult(False, f"Не хватает энергии для входа в лабораторию (нужно {LAB_ENERGY_COST}).")
 
+    if lab_id == "limit3":
+        storage.remove_item(telegram_id, "predel3_key", 1)
     session = LabSession(
         session_id=uuid.uuid4().hex[:12],
         telegram_id=int(telegram_id),
@@ -1703,7 +1751,7 @@ def lab_abandon(storage: Storage, telegram_id: int) -> ActionResult:
     clear_lab_session(storage, telegram_id)
     return ActionResult(
         True,
-        "Ты свалил из «{session.label}». Добытые предметы остаются в инвентаре.",
+        f"Ты свалил из «{session.label}». Добытые предметы остаются в инвентаре.",
         payload={"lab_active": False},
     )
 
