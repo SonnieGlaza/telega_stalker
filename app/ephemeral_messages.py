@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
-
-from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
 
 from app.storage import Storage, utc_now
 
 logger = logging.getLogger(__name__)
 
 EPHEMERAL_QUEUE_META = "ephemeral_msg_queue"
-EPHEMERAL_QUEUE_MAX = 500
+EPHEMERAL_QUEUE_MAX = 2000
+#: Сколько удалений делать за один проход цикла (анти-флуд).
+EPHEMERAL_DELETE_BATCH = 40
+#: Пауза между удалениями, сек.
+EPHEMERAL_DELETE_PAUSE = 0.05
 
 # Бой / исход в личке — держим час.
 BATTLE_MESSAGE_TTL_SECONDS = 3600
@@ -95,17 +98,30 @@ def schedule_messages_deletion(
     kind: str = "battle",
 ) -> None:
     if isinstance(items, dict):
-        pairs = [(int(pid), int(mid)) for pid, mid in items.items() if int(mid) > 0]
+        pairs = [(int(pid), int(mid)) for pid, mid in items.items()]
     else:
-        pairs = [(int(chat_id), int(mid)) for chat_id, mid in items if int(mid) > 0]
-    for chat_id, message_id in pairs:
-        schedule_message_deletion(
-            storage,
-            chat_id,
-            message_id,
-            ttl_seconds=ttl_seconds,
-            kind=kind,
-        )
+        pairs = [(int(chat_id), int(mid)) for chat_id, mid in items]
+    pairs = [(chat_id, mid) for chat_id, mid in pairs if mid > 0]
+    if not pairs:
+        return
+    delete_at = (utc_now() + timedelta(seconds=max(1, int(ttl_seconds)))).isoformat()
+    queue = _load_queue(storage)
+    keys = {(chat_id, mid) for chat_id, mid in pairs}
+    queue = [
+        item
+        for item in queue
+        if (int(item.get("chat_id", 0)), int(item.get("message_id", 0))) not in keys
+    ]
+    queue.extend(
+        {
+            "chat_id": chat_id,
+            "message_id": mid,
+            "delete_at": delete_at,
+            "kind": str(kind or "battle"),
+        }
+        for chat_id, mid in pairs
+    )
+    _save_queue(storage, queue)
 
 
 def cancel_message_deletion(storage: Storage, chat_id: int, message_id: int) -> None:
@@ -120,19 +136,29 @@ def cancel_message_deletion(storage: Storage, chat_id: int, message_id: int) -> 
         _save_queue(storage, new_queue)
 
 
-async def delete_message_safe(bot: Bot, chat_id: int, message_id: int) -> bool:
-    try:
-        await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
-        return True
-    except TelegramBadRequest:
-        return False
-    except Exception:
-        logger.debug("Failed to delete message %s in %s", message_id, chat_id, exc_info=True)
-        return False
+def delete_message_safe(bot: Any, chat_id: int, message_id: int) -> Any:
+    """Удаляет сообщение, не падая на ошибках.
+
+    Возвращает awaitable — вызывать через ``await``. Совместимо и с aiogram, и с sync-ботом.
+    """
+
+    async def _delete() -> bool:
+        try:
+            result = bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
+            if inspect.isawaitable(result):
+                result = await result
+            return bool(result)
+        except Exception:
+            logger.debug("Failed to delete message %s in %s", message_id, chat_id, exc_info=True)
+            return False
+
+    return _delete()
 
 
-async def process_ephemeral_message_queue(bot: Bot, storage: Storage) -> int:
-    """Удалить сообщения, у которых истёк срок. Возвращает число успешных удалений."""
+async def process_ephemeral_message_queue(
+    bot: Any, storage: Storage, *, limit: int = EPHEMERAL_DELETE_BATCH
+) -> int:
+    """Удаляет сообщения, у которых вышел срок. Возвращает сколько удалил."""
     now = utc_now()
     queue = _load_queue(storage)
     if not queue:
@@ -145,11 +171,13 @@ async def process_ephemeral_message_queue(bot: Bot, storage: Storage) -> int:
         message_id = int(item.get("message_id") or 0)
         if delete_at is None or chat_id == 0 or message_id <= 0:
             continue
-        if delete_at <= now:
-            if await delete_message_safe(bot, chat_id, message_id):
-                deleted += 1
+        if delete_at > now or deleted >= max(1, int(limit)):
+            remaining.append(item)
             continue
-        remaining.append(item)
+        if await delete_message_safe(bot, chat_id, message_id):
+            deleted += 1
+        if EPHEMERAL_DELETE_PAUSE:
+            await asyncio.sleep(EPHEMERAL_DELETE_PAUSE)
     _save_queue(storage, remaining)
     return deleted
 
