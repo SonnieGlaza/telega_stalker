@@ -785,6 +785,253 @@ def legend_icon_raw(kind: str) -> Image.Image | None:
     return img.copy()
 
 
+ICON_ALPHA_MIN = 130
+ICON_ALPHA_MAX = 200
+
+def icon_alpha_curve(value: int) -> int:
+    """Убрать фон-ореол иконки: ниже MIN — прозрачно, выше MAX — плотно, между — плавно."""
+    if value <= ICON_ALPHA_MIN:
+        return 0
+    if value >= ICON_ALPHA_MAX:
+        return 255
+    span = max(1, ICON_ALPHA_MAX - ICON_ALPHA_MIN)
+    return int((value - ICON_ALPHA_MIN) * 255 / span)
+
+
+def symbol_bbox(
+    img: Image.Image,
+    threshold: int = ICON_ALPHA_MIN,
+) -> tuple[int, int, int, int] | None:
+    """Внутреннее окно рамки иконки — там, где лежит сам символ.
+
+    Идём от каждого края по многим строкам/столбцам: первая плотная полоса — это рамка,
+    где она заканчивается — там начинается рисунок. Берём медиану по сторонам, поэтому
+    неровная (нарисованная от руки) рамка не сбивает расчёт. Символ всегда лежит внутри
+    окна, так что обрезка его не задевает.
+    """
+    alpha = img.getchannel("A")
+    mask = alpha.point(lambda value: 255 if value > threshold else 0)
+    w, h = img.size
+    if w < 12 or h < 12:
+        return None
+    px = mask.load()
+
+    def first_run(values: list[bool]) -> int:
+        index = 0
+        total = len(values)
+        while index < total and not values[index]:
+            index += 1
+        while index < total and values[index]:
+            index += 1
+        return index
+
+    lefts: list[int] = []
+    rights: list[int] = []
+    tops: list[int] = []
+    bottoms: list[int] = []
+    step_y = max(1, h // 24)
+    step_x = max(1, w // 24)
+    for y in range(2, h - 2, step_y):
+        row = [px[x, y] > 0 for x in range(w)]
+        start = first_run(row)
+        if 0 < start < w:
+            lefts.append(start)
+        back = first_run(list(reversed(row)))
+        if 0 < back < w:
+            rights.append(w - back)
+    for x in range(2, w - 2, step_x):
+        col = [px[x, y] > 0 for y in range(h)]
+        start = first_run(col)
+        if 0 < start < h:
+            tops.append(start)
+        back = first_run(list(reversed(col)))
+        if 0 < back < h:
+            bottoms.append(h - back)
+    if not (lefts and rights and tops and bottoms):
+        return None
+
+    def median(values: list[int]) -> int:
+        ordered = sorted(values)
+        return ordered[len(ordered) // 2]
+
+    box = (median(lefts), median(tops), median(rights), median(bottoms))
+    # Чуть поджимаем окно внутрь: у рамки бывает фактура-брызги, заходящая внутрь.
+    pad = max(2, int(min(w, h) * 0.05))
+    box = (box[0] + pad, box[1] + pad, box[2] - pad, box[3] - pad)
+    if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+        return None
+    return box
+
+
+def drop_icon_frame(img: Image.Image, threshold: int = ICON_ALPHA_MIN, depth: int = 16) -> Image.Image:
+    """Стереть только рамку иконки по краям, сам рисунок оставить целиком.
+
+    Идём от внешнего края плотных пикселей вглубь на ``depth`` шагов: рамка «Метки
+    легенд» тоньше этого, а символ (человечек, сундук, спираль) лежит глубже, поэтому
+    он остаётся необрезанным.
+    """
+    alpha = img.getchannel("A")
+    mask = alpha.point(lambda value: 255 if value > threshold else 0)
+    w, h = img.size
+    px = mask.load()
+    seeds: list[tuple[int, int]] = []
+    for y in range(h):
+        row = [x for x in range(w) if px[x, y] > 0]
+        if row:
+            seeds.append((row[0], y))
+            seeds.append((row[-1], y))
+    for x in range(w):
+        col = [y for y in range(h) if px[x, y] > 0]
+        if col:
+            seeds.append((x, col[0]))
+            seeds.append((x, col[-1]))
+    if not seeds:
+        return img
+    seen: dict[tuple[int, int], int] = {}
+    queue: deque[tuple[int, int]] = deque()
+    for point in seeds:
+        if point not in seen:
+            seen[point] = 0
+            queue.append(point)
+    while queue:
+        x, y = queue.popleft()
+        step = seen[(x, y)]
+        if step >= depth:
+            continue
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h and px[nx, ny] > 0 and (nx, ny) not in seen:
+                seen[(nx, ny)] = step + 1
+                queue.append((nx, ny))
+    out = img.copy()
+    out_alpha = out.getchannel("A")
+    data = out_alpha.load()
+    for (x, y) in seen:
+        data[x, y] = 0
+    return out
+
+
+def drop_specks(
+    img: Image.Image,
+    threshold: int = 8,
+    small_share: float = 0.3,
+    aspect_limit: float = 2.5,
+) -> Image.Image:
+    """Убрать обрывки рамки: остаются только плотные части рисунка.
+
+    Полоски и брызги фактуры рамки — мелкие и сильно вытянутые области; крупные части
+    рисунка (человечек, сундук, спираль, пальцы следа) остаются целыми.
+    """
+    alpha = img.getchannel("A")
+    mask = alpha.point(lambda value: 255 if value > threshold else 0)
+    w, h = img.size
+    px = mask.load()
+    seen: set[tuple[int, int]] = set()
+    blobs: list[tuple[list[tuple[int, int]], int, int, int, int]] = []
+    for y in range(h):
+        for x in range(w):
+            if px[x, y] == 0 or (x, y) in seen:
+                continue
+            stack = [(x, y)]
+            seen.add((x, y))
+            blob: list[tuple[int, int]] = []
+            x0 = x1 = x
+            y0 = y1 = y
+            while stack:
+                cx, cy = stack.pop()
+                blob.append((cx, cy))
+                x0, x1 = min(x0, cx), max(x1, cx)
+                y0, y1 = min(y0, cy), max(y1, cy)
+                for nx, ny in (
+                    (cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1),
+                    (cx + 1, cy + 1), (cx - 1, cy - 1), (cx + 1, cy - 1), (cx - 1, cy + 1),
+                ):
+                    if 0 <= nx < w and 0 <= ny < h and px[nx, ny] > 0 and (nx, ny) not in seen:
+                        seen.add((nx, ny))
+                        stack.append((nx, ny))
+            blobs.append((blob, x0, y0, x1, y1))
+    if not blobs:
+        return img
+    biggest = max(len(blob) for blob, *_rest in blobs)
+    drop: list[tuple[int, int]] = []
+    for blob, x0, y0, x1, y1 in blobs:
+        bw = max(1, x1 - x0 + 1)
+        bh = max(1, y1 - y0 + 1)
+        aspect = max(bw, bh) / min(bw, bh)
+        # Полоски и брызги фактуры рамки: мелкие и сильно вытянутые области.
+        if len(blob) < biggest * 0.3 and aspect > 2.5:
+            drop.extend(blob)
+    if not drop:
+        return img
+    out = img.copy()
+    out_alpha = out.getchannel("A")
+    data = out_alpha.load()
+    for (x, y) in drop:
+        data[x, y] = 0
+    out.putalpha(out_alpha)
+    return out
+
+
+#: Символы зон, которые рисуем одним цветом (по просьбе владельца):
+#: аномалия — белая, как обводка её зоны.
+SYMBOL_TINT_COLORS: dict[str, tuple[int, int, int]] = {
+    "anomaly": (240, 240, 240),
+}
+
+
+def tint_symbol(img: Image.Image, color: tuple[int, int, int]) -> Image.Image:
+    """Перекрасить символ в один цвет, сохранив его форму (альфу)."""
+    out = Image.new("RGBA", img.size, (*color, 0))
+    out.putalpha(img.getchannel("A"))
+    return out
+
+
+def legend_symbol_image(kind: str, size: int) -> Image.Image | None:
+    """Символ зоны без внешней рамки: у иконки отбрасывается только рамка по краям,
+
+    сам рисунок (сундук, человечек, спираль) остаётся целиком и вписывается в size×size.
+    """
+    icon = legend_icon_raw(kind)
+    if icon is None:
+        return None
+    box = symbol_bbox(icon)
+    symbol = icon.crop(box) if box is not None else icon
+    symbol.putalpha(symbol.getchannel("A").point(icon_alpha_curve))
+    # Убираем мелкие обрывки рамки (полоски, точки), оставляя сам рисунок.
+    symbol = drop_specks(symbol)
+    # Некоторым зонам задан свой цвет символа (аномалия — белая).
+    tint = SYMBOL_TINT_COLORS.get(str(kind))
+    if tint is not None:
+        symbol = tint_symbol(symbol, tint)
+    # Окно рамки шире самого рисунка — подрезаем по факту, иначе символ встанет не по центру.
+    tight = symbol.getchannel("A").point(lambda value: 255 if value > 8 else 0).getbbox()
+    if tight is not None:
+        symbol = symbol.crop(tight)
+    side = max(1, int(size))
+    scale = min(side / symbol.width, side / symbol.height)
+    symbol = symbol.resize(
+        (max(1, int(symbol.width * scale)), max(1, int(symbol.height * scale))),
+        Image.Resampling.LANCZOS,
+    )
+    # Центрируем по факту содержимого: у рисунка бывает неравномерный запас по краям.
+    tight = symbol.getchannel("A").point(lambda value: 255 if value > 8 else 0).getbbox()
+    if tight is not None:
+        symbol = symbol.crop(tight)
+    canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    canvas.paste(symbol, ((side - symbol.width) // 2, (side - symbol.height) // 2), symbol)
+    # Финальное выравнивание: ставим по центру именно рисунок, а не его рамку-запас.
+    content = canvas.getchannel("A").point(lambda value: 255 if value > 8 else 0).getbbox()
+    if content is not None:
+        cropped = canvas.crop(content)
+        centered = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        centered.paste(
+            cropped,
+            ((side - cropped.width) // 2, (side - cropped.height) // 2),
+            cropped,
+        )
+        canvas = centered
+    return canvas
+
+
 def _load_hunt_field_background(location: str) -> Image.Image | None:
     """Фон поля охоты/схрона/осмотра локации: карта из assets/maps."""
     return _load_hunt_map(location)

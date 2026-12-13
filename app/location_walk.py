@@ -27,7 +27,7 @@ from app.artifact_hunt import (
     _paste_circle,
     _paste_rounded,
     _player_grid_token,
-    legend_icon_for,
+    legend_symbol_image,
 )
 from app.location_zones import location_zones_for
 from app.storage import Character, Storage
@@ -54,7 +54,7 @@ ZONE_COLORS: dict[str, tuple[int, int, int]] = {
     "secrettrader": (255, 170, 90),
     "bazaar": (255, 190, 80),
     "trade": (80, 170, 255),
-    "lair": (150, 100, 60),
+    "lair": (220, 60, 60),
     "forester": (90, 160, 90),
 }
 
@@ -73,8 +73,15 @@ ZONE_LEGEND_LABELS: dict[str, str] = {
 _BASE_ZONE: dict[str, str] = {"id": "base", "kind": "base", "label": "База группировки"}
 _SECRET_ZONE: dict[str, str] = {"id": "secrettrader", "kind": "secrettrader", "label": "Бунс"}
 
-_LEGEND_ICON_SIZE = 30
-_LEGEND_ROW_HEIGHT = 34
+_LEGEND_ICON_SIZE = 36
+_LEGEND_ROW_HEIGHT = 40
+
+# Иконка зоны: берём её целиком (рамка + символ по центру), фон убираем.
+# Пиксели с альфой ниже MIN становятся полностью прозрачными (это тёмный ореол-фон),
+# Лёгкая цветовая подсветка самой зоны (фон под символом не заливаем).
+ZONE_FILL_ALPHA = 46
+# Какую долю меньшей стороны зоны занимает символ в её центре.
+ZONE_SYMBOL_FILL = 0.8
 
 
 def _legend_row(
@@ -87,7 +94,7 @@ def _legend_row(
     font: Any,
 ) -> int:
     """Одна строка легенды: иконка из «Метки легенд» или цветная точка. Возвращает новую y."""
-    icon = legend_icon_for(kind, size=_LEGEND_ICON_SIZE)
+    icon = legend_symbol_image(kind, _LEGEND_ICON_SIZE)
     if icon is not None:
         canvas.paste(icon, (pl + 20, entry_y), icon)
         label_x = pl + 20 + _LEGEND_ICON_SIZE + 10
@@ -179,7 +186,7 @@ LOCATION_WALK_RECTS: dict[str, dict[str, tuple[tuple[int, int, int, int], ...]]]
             (12, 4, 13, 4),
         ),
         "base": (
-            (8, 10, 12, 15),
+            (9, 12, 13, 14),
         ),
         "anomaly": (
             (12, 9, 12, 9),
@@ -527,6 +534,21 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -
     return f"{text}…" if text else text
 
 
+def _zone_icon_tile(kind: str, width: int, height: int) -> Image.Image | None:
+    """Плитка зоны: символ легенды по центру, без внешней рамки и без фона.
+
+    Рамку рисует сам код — квадратной обводкой всей зоны, поэтому от иконки нужен
+    только сам символ (от обыска — сундук, от аномалии — спираль).
+    """
+    side = max(8, int(min(width, height) * ZONE_SYMBOL_FILL))
+    symbol = legend_symbol_image(kind, side)
+    if symbol is None:
+        return None
+    tile = Image.new("RGBA", (max(1, width), max(1, height)), (0, 0, 0, 0))
+    tile.paste(symbol, ((width - symbol.width) // 2, (height - symbol.height) // 2), symbol)
+    return tile
+
+
 def _draw_zone(
     canvas: Image.Image,
     kind: str,
@@ -538,15 +560,22 @@ def _draw_zone(
     left, top, right, bottom = box
     w = max(1, right - left)
     h = max(1, bottom - top)
-    radius = max(4, min(cell // 3, min(w, h) // 2))
 
+    # 1) Заливка прямоугольника зоны цветом зоны: для зон без иконки (торговец, лесник,
+    #    Бунс) это и есть метка, для остальных — подложка под символ.
     overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ImageDraw.Draw(overlay).rounded_rectangle(
+    ImageDraw.Draw(overlay).rectangle(
         (left, top, right, bottom),
-        radius=radius,
-        fill=(*color, 46),
+        fill=(*color, ZONE_FILL_ALPHA),
     )
     canvas.alpha_composite(overlay)
+
+    # 2) Символ зоны из «Метки легенд» — по центру плитки, без рамки и без фона.
+    tile = _zone_icon_tile(kind, max(1, right - left + 1), max(1, bottom - top + 1))
+    if tile is not None:
+        canvas.paste(tile, (left, top), tile)
+
+    # 3) Обводка зоны — квадрат без скруглений, поверх символа.
     draw = ImageDraw.Draw(canvas)
     if kind == "base":
         rainbow = (
@@ -573,36 +602,10 @@ def _draw_zone(
                     a, b, c, d = (left, bottom - f1 * h, left + 8, bottom - f0 * h)
                 draw.rectangle((a, b, c, d), fill=arc_color)
     else:
-        draw.rounded_rectangle(
+        draw.rectangle(
             box,
-            radius=radius,
             outline=color,
             width=5,
-        )
-    if kind == "anomaly":
-        # «Пузырьки» аномалий — только на достаточно крупных зонах.
-        if w >= cell * 2 and h >= cell * 2:
-            offsets = (
-                (-0.55, -0.45),
-                (0.45, -0.6),
-                (0.65, 0.3),
-                (-0.3, 0.6),
-                (-0.8, 0.1),
-                (0.15, 0.8),
-            )
-            for fx, fy in offsets[: 3 + 3 * max(0, min(1, min(w, h) // cell - 1))]:
-                br = max(4, cell // 2)
-                bx = int(left + (fx + 1) / 2 * w)
-                by = int(top + (fy + 1) / 2 * h)
-                draw.ellipse((bx - br, by - br, bx + br, by + br), outline=(*color, 220), width=2)
-    # Иконка зоны из «Метки легенд» — рисуем в центре зоны на карте.
-    icon = legend_icon_for(kind, size=36)
-    if icon is not None:
-        iw, ih = icon.size
-        canvas.paste(
-            icon,
-            ((left + right) // 2 - iw // 2, (top + bottom) // 2 - ih // 2),
-            icon,
         )
 
 
