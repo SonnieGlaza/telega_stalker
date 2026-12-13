@@ -717,9 +717,9 @@ _l2["levels"][2]["spawn"] = (4, 8)
 _l2["levels"][2]["exit_door"] = (4, 0)
 _l2["levels"][2]["cover"] = []
 _l2["levels"][2]["enemies"] = [
-    {"pos": (4, 2), "type": "mutant", "kind": "burer", "hp": 500, "damage_mult": 1.5},
-    {"pos": (2, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.0},
-    {"pos": (6, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.0},
+    {"pos": (4, 2), "type": "mutant", "kind": "burer", "hp": 500, "damage_mult": 1.0},
+    {"pos": (2, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 0.7},
+    {"pos": (6, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 0.7},
 ]
 _l2["levels"][2]["loot_cells"] = {
     "1,3": "medkit",
@@ -1355,7 +1355,7 @@ def _mutant_attack_damage(
     if ranged:
         raw = max(1, int(raw * 0.72))
     dmg = apply_incoming_damage(raw, character, min_damage=1) if character is not None else raw
-    dmg = max(20, int(round(dmg * mult)))
+    dmg = max(8, int(round(dmg * mult)))
     return dmg, side
 
 

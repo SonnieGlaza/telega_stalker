@@ -316,7 +316,7 @@ def medic_menu_keyboard(errand_row: list[InlineKeyboardButton] | None = None) ->
     )
 
 
-def tech_menu_keyboard(*, can_buy_upgrade: bool = True, can_buy_artifact_slot: bool = False) -> InlineKeyboardMarkup:
+def tech_menu_keyboard(*, can_buy_upgrade: bool = True, can_buy_artifact_slot: bool = False, errand_row: list[InlineKeyboardButton] | None = None) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         *([errand_row] if errand_row else []),
         [InlineKeyboardButton(text="Ремонт оружия", callback_data="repair:weapon")],

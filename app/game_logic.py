@@ -2542,17 +2542,11 @@ def respawn_character(storage: Storage, telegram_id: int) -> ActionResult:
     loot_text = _apply_death_inventory_loot(storage, telegram_id)
     if insurance_text:
         loot_text = f"{insurance_text}\n\n{loot_text}"
-    death_cause = peek_death_cause(storage, telegram_id)
-    survival_death = death_cause in {"hunger", "thirst"}
     current_health = player.health
     current_energy = player.energy
-    max_hp = int(effective_max_health(player))
-    if survival_death:
-        # После смерти от голода/жажды: шкалы с нуля, HP = 50% от максимума.
-        storage.set_survival_needs(telegram_id, radiation=0, hunger=0, thirst=0)
-        target_hp = max(1, max_hp // 2)
-    else:
-        target_hp = RESPAWN_HEALTH
+    # После любой смерти: радиация сброшена в 0, голод и здоровье в 50.
+    storage.set_survival_needs(telegram_id, radiation=0, hunger=50)
+    target_hp = 50
     storage.change_health(telegram_id, target_hp - current_health)
     storage.restore_energy(telegram_id, RESPAWN_ENERGY - current_energy)
     home = faction_home_base(player.faction)
@@ -2581,9 +2575,7 @@ def respawn_character(storage: Storage, telegram_id: int) -> ActionResult:
     if not pay_lines:
         pay_lines.append(f"Спасение оплачено: {cost} RU.")
 
-    recovery_extra = ""
-    if survival_death:
-        recovery_extra = "Голод, жажда и радиация сброшены до 0.\n"
+    recovery_extra = "Радиация сброшена в 0, голод и здоровье в 50.\n"
 
     return ActionResult(
         True,
@@ -11214,6 +11206,30 @@ TUTORIAL_PAGES: tuple[tuple[str, str], ...] = (
         "которого нет у торговца.\n\n"
         "Арена на базе — бесплатная тренировка: волны НПС, награда как за лёгкое задание.\n"
         "👉 Дочитал до конца — забери бонус на следующей странице и беги в Зону.",
+    ),
+    (
+        "Радиация — тихий убийца",
+        "Радиация ест HP, даже когда ты просто стоишь.\nНаучный медпакет снижает радиацию, обычный — нет.\nАнтирад и научные аптечки — у медика.\n\n👉 Следи за шкалой ☢️ в КПК. Красная — беги к медику.",
+    ),
+    (
+        "Снаряжение ломается",
+        "Оружие и броня теряют прочность от боя.\nСломанный ствол мажет, дырявая броня не держит.\nРемонт — у Техника (Фургон) за RU.\n\n👉 Чини ствол ДО вылазки, а не после.",
+    ),
+    (
+        "Энергия не бесконечна",
+        "Бег и поиск артефактов жрут энергию.\nЭнергетик из инвентаря восполняет запас.\nНа базе энергия восстанавливается сама.\n\n👉 Не беги всю дорогу — дойдёшь без сил.",
+    ),
+    (
+        "Артефакты: деньги и риск",
+        "Купи «Отклик» у бармена — без него Поиск закрыт.\nПоиск тратит энергию и время, но артефакт стоит дорого.\nНекоторые артефакты фонят радиацией.\n\n👉 Нашёл арт — сразу в схрон на базе.",
+    ),
+    (
+        "Схрон прячет лут от смерти",
+        "Личный склад на базе — вещи там НЕ теряются при смерти.\nПеред опасной вылазкой скинь туда ценности и лишние патроны.\n\n👉 Сдох с хабаром в рюкзаке — часть лута ушла мутантам.",
+    ),
+    (
+        "Вместе не так страшно",
+        "В одиночку на Радаре и в Рыжем лесу — верная смерть.\nЗовут в рейды в чате группировки (КПК → Чаты).\nВ коопе прикрой напарника, а не геройствуй.\n\n👉 Сначала лёгкие локации: Росток, Кордон, Свалка.",
     ),
     (
         "Забрал бонус — вали в Зону",
