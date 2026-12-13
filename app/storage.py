@@ -1185,21 +1185,21 @@ class Storage:
             return False
         with self._connect() as conn:
             if exclude_telegram_id is None:
-                row = conn.execute(
-                    "SELECT 1 AS ok FROM characters WHERE lower(nickname) = ? LIMIT 1",
-                    (normalized,),
-                ).fetchone()
+                rows = conn.execute("SELECT nickname FROM characters").fetchall()
             else:
-                row = conn.execute(
+                rows = conn.execute(
                     """
-                    SELECT 1 AS ok
+                    SELECT nickname
                     FROM characters
-                    WHERE lower(nickname) = ? AND telegram_id <> ?
-                    LIMIT 1
+                    WHERE telegram_id <> ?
                     """,
-                    (normalized, exclude_telegram_id),
-                ).fetchone()
-        return row is not None
+                    (exclude_telegram_id,),
+                ).fetchall()
+        for row in rows:
+            candidate = str(row["nickname"] or "").strip().casefold()
+            if candidate == normalized:
+                return True
+        return False
 
     def _ensure_unique_nicknames(self, conn: DbConnection) -> None:
         """Чинит старые дубликаты ников и ставит уникальный индекс без учёта регистра."""
