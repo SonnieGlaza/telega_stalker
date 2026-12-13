@@ -9,7 +9,11 @@ __pycache__/
 # local zone map previews
 artifacts/zone_map_*.jpg
 artifacts/zone_map_*.png
+artifacts/*.png
 previews/
 
-# local reference photos (never commit)
-карта метки/
+# local lab annotation photos (reference only)
+assets/labs/limit3_level* *.jpg
+
+# scratch test folder
+тест/

@@ -371,6 +371,7 @@ from app.game_logic import (
     build_notify_prefs_text,
     build_player_stats_text,
     build_tutorial_page,
+    has_seen_tutorial,
     claim_tutorial_completion,
     format_faction_lore,
     build_clan_quest_overview,
@@ -2508,8 +2509,9 @@ async def process_faction(callback: CallbackQuery, state: FSMContext) -> None:
     db.set_faction(callback.from_user.id, faction)
     await state.clear()
     home = faction_home_base(faction)
-    text, page, total = build_tutorial_page(0)
-    await callback.message.answer(text, reply_markup=tutorial_keyboard(page, total))
+    if not has_seen_tutorial(db, callback.from_user.id):
+        text, page, total = build_tutorial_page(0)
+        await callback.message.answer(text, reply_markup=tutorial_keyboard(page, total))
     await callback.message.answer(
         f"Принято. Теперь ты в группировке «{faction}».\n"
         f"Тебя перебросили на домашнюю базу «{home}».\n\n"
