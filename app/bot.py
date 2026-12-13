@@ -2508,6 +2508,8 @@ async def process_faction(callback: CallbackQuery, state: FSMContext) -> None:
     db.set_faction(callback.from_user.id, faction)
     await state.clear()
     home = faction_home_base(faction)
+    text, page, total = build_tutorial_page(0)
+    await callback.message.answer(text, reply_markup=tutorial_keyboard(page, total))
     await callback.message.answer(
         f"Принято. Теперь ты в группировке «{faction}».\n"
         f"Тебя перебросили на домашнюю базу «{home}».\n\n"
@@ -2517,11 +2519,9 @@ async def process_faction(callback: CallbackQuery, state: FSMContext) -> None:
         "3) Накопи на велосипед (3500) — ускорит переходы\n\n"
         f"📢 Канал обновлений: {UPDATE_CHANNEL}\n"
         "💬 Чаты группировки и общий — в КПК → 💬 Чаты\n\n"
-        "Открываю меню. Сейчас кину короткое обучение — без него Зона съест.",
+        "Открываю меню.",
         reply_markup=main_menu_keyboard(),
     )
-    text, page, total = build_tutorial_page(0)
-    await callback.message.answer(text, reply_markup=tutorial_keyboard(page, total))
     await callback.answer()
 
 
