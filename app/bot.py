@@ -4108,7 +4108,7 @@ async def tech_gear_menu_callback(callback: CallbackQuery) -> None:
     body1 = "Собери оружие или броню из деталей. Детали падают с врагов."
     body2 = "Твои детали: " + parts_line
     body3 = "Выбери чертёж:"
-    text = nl.join([head, body1, "", body2, "", body3])
+    text = "\n".join([head, body1, "", body2, "", body3])
     await edit_menu_message(callback, text, gear_constructor_keyboard(blueprints))
 
 
