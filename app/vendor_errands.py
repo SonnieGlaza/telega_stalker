@@ -263,7 +263,8 @@ def turn_in_errand(storage: Storage, telegram_id: int) -> ActionResult:
     ready = datetime.now(timezone.utc) + timedelta(hours=ERRAND_COOLDOWN_HOURS)
     storage.set_meta(_cd_key(vendor, telegram_id), ready.isoformat())
     _save_active(storage, telegram_id, None)
-    return ActionResult(True, f"✅ Поручение сдано: {label} ×{need}. Получено: {", ".join(parts)}.")
+    joined = ", ".join(parts)
+    return ActionResult(True, f"✅ Поручение сдано: {label} ×{need}. Получено: {joined}.")
 
 
 def cancel_errand(storage: Storage, telegram_id: int) -> ActionResult:
