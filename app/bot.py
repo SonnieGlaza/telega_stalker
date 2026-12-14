@@ -6957,6 +6957,81 @@ async def broadcast_all_command(message: Message, bot: Bot) -> None:
     await message.answer(f"{text}\n\nДоставлено игрокам: {sent}.")
 
 
+async def _admin_emission_broadcast(bot: Bot, storage: Storage, text: str) -> int:
+    """Разослать оповещение о Выбросе всем игрокам с автоудалением через час."""
+    from app.ephemeral_messages import (
+        BATTLE_MESSAGE_TTL_SECONDS,
+        schedule_messages_deletion,
+    )
+
+    delivered: dict[str, int] = {}
+    for raw_pid in storage.list_player_ids():
+        try:
+            sent_msg = await bot.send_message(int(raw_pid), text)
+            if sent_msg is not None and getattr(sent_msg, "message_id", 0):
+                delivered[str(int(raw_pid))] = int(sent_msg.message_id)
+            await asyncio.sleep(0.05)
+        except Exception:
+            logger.debug("admin emission broadcast failed (%s)", raw_pid, exc_info=True)
+    if delivered:
+        schedule_messages_deletion(
+            storage,
+            delivered,
+            ttl_seconds=BATTLE_MESSAGE_TTL_SECONDS,
+            kind="admin_notice",
+        )
+    return len(delivered)
+
+
+@router.message(Command("выброс"), F.chat.type == "private")
+@router.message(Command("vybros"), F.chat.type == "private")
+async def admin_emission_command(message: Message, bot: Bot, command: CommandObject) -> None:
+    """Админ-команда Выброса: «/выброс [минуты]» запускает, «/выброс стоп» отменяет."""
+    if not is_admin_user(message.from_user.id):
+        await message.answer("Команда только для администратора.")
+        return
+
+    from app.game_logic import cancel_emission, trigger_emission
+
+    storage = get_storage()
+    args = (command.args or "").strip().split()
+    word = args[0].lower() if args else ""
+    if word in ("стоп", "stop", "отмена", "cancel", "сброс"):
+        result = cancel_emission(storage)
+        await message.answer(getattr(result, "text", str(result)))
+        return
+
+    minutes = 0
+    if args:
+        try:
+            minutes = max(0, min(180, int(word)))
+        except (TypeError, ValueError):
+            await message.answer(
+                "Формат: /выброс [минуты] | /выброс стоп\n"
+                "Примеры: «/выброс» — волны сразу, «/выброс 15» — через 15 минут."
+            )
+            return
+
+    try:
+        text, notify_ids, killed = trigger_emission(storage, minutes=minutes)
+    except Exception as exc:
+        logger.exception("admin emission failed")
+        await message.answer(f"Не удалось запустить Выброс: {exc}")
+        return
+
+    if not text:
+        await message.answer("Выброс запущен, но оповещать некого (нет игроков).")
+        return
+
+    delivered = await _admin_emission_broadcast(bot, storage, text)
+    tail = f"\n\nУбитых волной: {len(killed)}." if killed else ""
+    when = "сразу" if minutes <= 0 else f"через ~{minutes} мин"
+    await message.answer(
+        f"☢️ Выброс запущен ({when}).\n"
+        f"Оповещено игроков: {delivered}.{tail}"
+    )
+
+
 @router.callback_query(F.data == "players:root")
 async def players_root_callback(callback: CallbackQuery) -> None:
     text, items = build_players_root_text(get_storage())
