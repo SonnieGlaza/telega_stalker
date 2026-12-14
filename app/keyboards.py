@@ -840,7 +840,10 @@ def stash_combat_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="Быстрый удар", callback_data="sthunt:attack:fast"),
                 InlineKeyboardButton(text="Сильный удар", callback_data="sthunt:attack:strong"),
             ],
-            [InlineKeyboardButton(text="Отступить", callback_data="sthunt:flee")],
+            [
+                InlineKeyboardButton(text="💉 Аптечка", callback_data="sthunt:attack:medkit"),
+                InlineKeyboardButton(text="Отступить", callback_data="sthunt:flee"),
+            ],
         ]
     )
 
