@@ -63,7 +63,7 @@ def pda_keyboard(*, is_leader: bool = False) -> ReplyKeyboardMarkup:
         [KeyboardButton(text="📊 Дроп"), KeyboardButton(text="☠️ Смерти")],
         [KeyboardButton(text="📊 Статистика"), KeyboardButton(text="📅 Ежедневка")],
         [KeyboardButton(text="🔔 Уведомления"), KeyboardButton(text="🔥 Как не сдохнуть")],
-        [KeyboardButton(text="🏛 Клановые задачи"), KeyboardButton(text="ℹ️ Информация")],
+        [KeyboardButton(text="🏛 Клановые задачи"), KeyboardButton(text="📖 Справочник"), KeyboardButton(text="ℹ️ Информация")],
     ]
     if is_leader:
         rows[-1].append(KeyboardButton(text="📣 Сбор"))
@@ -373,15 +373,17 @@ def _filter_shop_rows(
 ) -> list[tuple[str, str]]:
     if unlocked_keys is None:
         return [(title, cb) for title, cb, _key in catalog]
-    return [
-        (title, cb)
-        for title, cb, key in catalog
-        if key in unlocked_keys
-        or (key == "weapon_fort12" and "weapon_fora12" in unlocked_keys)
-        or (key == "armor_zarya" and "armor_sunrise" in unlocked_keys)
-        or (key == "armor_bulat" and "armor_berill5m" in unlocked_keys)
-        or (key == "armor_exo" and "armor_exoskeleton" in unlocked_keys)
-    ]
+    rows: list[tuple[str, str]] = []
+    for title, cb, key in catalog:
+        unlocked = (
+            key in unlocked_keys
+            or (key == "weapon_fort12" and "weapon_fora12" in unlocked_keys)
+            or (key == "armor_zarya" and "armor_sunrise" in unlocked_keys)
+            or (key == "armor_bulat" and "armor_berill5m" in unlocked_keys)
+            or (key == "armor_exo" and "armor_exoskeleton" in unlocked_keys)
+        )
+        rows.append((title, cb) if unlocked else ("🔒 " + title + " — нужен авторитет", cb))
+    return rows
 
 
 def trader_buy_consumables_keyboard(
@@ -735,6 +737,10 @@ def location_walk_keyboard(
         elif kind == "trade":
             rows.append([InlineKeyboardButton(text="🛒 Торговец", callback_data="locmap:vendor")])
         elif kind == "anomaly":
+            remaining = next(
+                (rem for z, rem in zones_status if str(z.get("kind") or "") == "anomaly"),
+                None,
+            )
             if remaining:
                 rows.append(
                     [InlineKeyboardButton(text=f"☢ Поиск артов (КД {remaining})", callback_data="locmap:noop")]

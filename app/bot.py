@@ -1715,6 +1715,18 @@ async def show_info(message: Message, state: FSMContext, bot: Bot) -> None:
     await message.answer(_build_info_text(player))
 
 
+@router.message(F.text == "📖 Справочник")
+async def show_encyclopedia(message: Message, state: FSMContext) -> None:
+    player = ensure_character(message)
+    if player is None:
+        await message.answer("Сначала создай персонажа через /start.")
+        return
+    await state.clear()
+    from aiogram.types import InlineKeyboardButton
+    rows = [[InlineKeyboardButton(text=label, callback_data=f"encyclopedia:{key}")] for label, key in [("🔫 Оружие", "weapons"), ("🦺 Броня", "armor"), ("💎 Артефакты", "artifacts")]]
+    await message.answer("📖 Справочник Зоны — выбери раздел:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
 @router.message(Command("season"), F.chat.type == "private")
 async def cmd_season(message: Message) -> None:
     await message.answer(build_season_schedule_text(get_storage()), parse_mode=None)
@@ -1755,6 +1767,22 @@ async def cmd_set_season(message: Message, command: CommandObject) -> None:
         f"{build_season_schedule_text(get_storage())}"
     )
     await message.answer(text, parse_mode=None)
+
+
+@router.callback_query(F.data.startswith("encyclopedia:"))
+async def handle_encyclopedia(callback: CallbackQuery) -> None:
+    from app.encyclopedia import encyclopedia_text
+    from aiogram.types import InlineKeyboardButton
+    section = (callback.data or "").split(":", 1)[-1]
+    if section == "menu":
+        rows = [[InlineKeyboardButton(text=label, callback_data=f"encyclopedia:{key}")] for label, key in [("🔫 Оружие", "weapons"), ("🦺 Броня", "armor"), ("💎 Артефакты", "artifacts")]]
+        await callback.message.answer("📖 Справочник Зоны — выбери раздел:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        await callback.answer()
+        return
+    text = encyclopedia_text(section)
+    rows = [[InlineKeyboardButton(text="⬅️ К разделам", callback_data="encyclopedia:menu")]]
+    await callback.message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("topup:"))

@@ -4778,7 +4778,7 @@ def use_medkit_item(
         return ActionResult(False, "Сначала создай персонажа через /start.")
     if _is_dead(player):
         return ActionResult(False, _dead_block_text())
-    blocked = _reject_if_player_busy(storage, telegram_id, skip=skip_busy)
+    blocked = _reject_if_player_busy(storage, telegram_id, skip=skip_busy or "medkit")
     if blocked is not None:
         return blocked
     label = ITEM_LABELS.get(item_key, item_key)
@@ -5410,12 +5410,23 @@ def buy_item(storage: Storage, telegram_id: int, item_key: str, amount: int = 1)
 
     vendor = shop_item_vendor(item_key)
     if vendor is not None and not vendor_item_is_unlocked(storage, telegram_id, item_key):
+        from app.vendors import (
+            unlocked_vendor_item_keys, get_vendor_reputation,
+            current_rep_need, VENDOR_STAGE_LABELS,
+        )
         tier = get_vendor_tier(storage, telegram_id, vendor)
         who = VENDOR_TITLES.get(vendor, "торговец")
+        unlocked = unlocked_vendor_item_keys(vendor, tier)
+        if item_key in unlocked:
+            return ActionResult(False, f"«{title}» пока недоступен у «{who}»: нужно достроить нужное сооружение на базе фракции.")
+        rep = get_vendor_reputation(storage, telegram_id, vendor)
+        need = current_rep_need(tier)
+        next_label = VENDOR_STAGE_LABELS.get(vendor, {}).get(tier + 1, f"этап {tier + 1}")
         return ActionResult(
             False,
-            f"«{title}» пока нет у специалиста «{who}» (этап {tier}/{VENDOR_TIER_MAX}). "
-            f"Улучши ассортимент у него.",
+            f"«{title}» — я тебе пока не доверяю. Выполни для меня пару заданий, "
+            f"чтобы я знал, что тебе верить можно. "
+            f"Авторитет у «{who}»: {rep}/{need}, следующий уровень доверия — {next_label}.",
         )
 
     # Пачкой — только расходники, и не больше ×25.
