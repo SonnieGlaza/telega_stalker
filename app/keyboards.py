@@ -382,7 +382,14 @@ def _filter_shop_rows(
             or (key == "armor_bulat" and "armor_berill5m" in unlocked_keys)
             or (key == "armor_exo" and "armor_exoskeleton" in unlocked_keys)
         )
-        rows.append((title, cb) if unlocked else ("🔒 " + title + " — нужен авторитет", cb))
+        if unlocked:
+            rows.append((title, cb))
+        else:
+            from app.vendors import vendor_item_lock_hint
+
+            hint = vendor_item_lock_hint(key)
+            suffix = f" ({hint})" if hint else ""
+            rows.append(("🔒 " + title + " — нужен авторитет" + suffix, cb))
     return rows
 
 
