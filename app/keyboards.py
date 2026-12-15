@@ -56,7 +56,7 @@ def group_bot_link_inline_keyboard(bot_username: str | None) -> InlineKeyboardMa
 
 def pda_keyboard(*, is_leader: bool = False) -> ReplyKeyboardMarkup:
     rows: list[list[KeyboardButton]] = [
-        [KeyboardButton(text="🧾 Профиль"), KeyboardButton(text="💬 Чаты")],
+        [KeyboardButton(text="🧾 Профиль"), KeyboardButton(text="💬 Чаты"), KeyboardButton(text="✏️ Сменить ник")],
         [KeyboardButton(text="🏆 Рейтинг"), KeyboardButton(text="🗺 Карта"), KeyboardButton(text="📍 Локация")],
         [KeyboardButton(text="👥 Игроки"), KeyboardButton(text="🤝 Обмен")],
         [KeyboardButton(text="💎 Находки"), KeyboardButton(text="💎 Арты")],

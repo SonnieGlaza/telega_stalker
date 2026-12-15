@@ -855,6 +855,7 @@ class Registration(StatesGroup):
     warehouse_deposit_custom = State()
     warehouse_withdraw_custom = State()
     support_message = State()
+    nick_rename = State()
 
 
 # Получатели /поддержка: юзернеймы разработчиков (+ все ADMIN_IDS).
@@ -3356,6 +3357,44 @@ async def show_profile(message: Message) -> None:
         await show_death_screen(message, player)
         return
     await send_profile_snapshot(message, player, reply_markup=_pda_keyboard_for(player))
+
+
+@router.message(F.text == "✏️ Сменить ник")
+async def start_nick_rename(message: Message, state: FSMContext) -> None:
+    player = ensure_character(message)
+    if player is None:
+        await message.answer("Сначала создай персонажа через /start.")
+        return
+    if player.health <= 0:
+        await show_death_screen(message, player)
+        return
+    import app.game_logic as gl
+
+    used = gl._nick_rename_used(get_storage(), message.from_user.id)
+    if used:
+        hint = (
+            f"Смена прозвища стоит {gl.NICK_RENAME_COST} RU. У тебя {int(player.money or 0)} RU.\n"
+            "Введи новое прозвище текстом (отмена — /cancel)."
+        )
+    else:
+        hint = (
+            "Первая смена прозвища — бесплатно.\n"
+            "Введи новое прозвище текстом (отмена — /cancel)."
+        )
+    await state.set_state(Registration.nick_rename)
+    await message.answer(hint)
+
+
+@router.message(Registration.nick_rename)
+async def process_nick_rename(message: Message, state: FSMContext) -> None:
+    from app.game_logic import change_nickname
+
+    result = change_nickname(get_storage(), message.from_user.id, message.text or "")
+    if result.ok:
+        await state.clear()
+        await message.answer(result.text, reply_markup=_pda_keyboard_for(get_storage().get_character(message.from_user.id, refresh_energy=False)))
+    else:
+        await message.answer(result.text)
 
 
 def _enemy_base_block(storage, player) -> str | None:
