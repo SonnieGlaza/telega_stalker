@@ -3389,6 +3389,10 @@ async def start_nick_rename(message: Message, state: FSMContext) -> None:
 async def process_nick_rename(message: Message, state: FSMContext) -> None:
     from app.game_logic import change_nickname
 
+    if (message.text or "").strip().lower() in ("/cancel", "cancel", "отмена"):
+        await state.clear()
+        await message.answer("Смена ника отменена.")
+        return
     result = change_nickname(get_storage(), message.from_user.id, message.text or "")
     if result.ok:
         await state.clear()
@@ -4171,11 +4175,14 @@ async def tech_gear_menu_callback(callback: CallbackQuery) -> None:
     if not parts_line:
         parts_line = "нет деталей"
     blueprints = [(bp, blueprint_label(bp), can_assemble_blueprint(player, bp)) for bp in GEAR_BLUEPRINTS]
+    from app.gear_constructor import blueprint_requirements_lines
+
+    req_lines = blueprint_requirements_lines()
     head = chr(129513) + " Конструктор снаряжения"
-    body1 = "Собери оружие или броню из деталей. Детали падают с врагов."
+    body1 = "Собери оружие или броню из деталей. Детали падают с врагов (в бою и руинах)."
     body2 = "Твои детали: " + parts_line
-    body3 = "Выбери чертёж:"
-    text = "\n".join([head, body1, "", body2, "", body3])
+    body3 = "Нужно для чертежей:"
+    text = "\n".join([head, body1, "", body2, "", body3] + req_lines + ["", "Выбери чертёж:"])
     await edit_menu_message(callback, text, gear_constructor_keyboard(blueprints))
 
 
