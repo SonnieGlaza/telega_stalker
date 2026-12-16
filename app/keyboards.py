@@ -821,12 +821,28 @@ def artifact_hunt_keyboard(*, deep_available: bool = False) -> InlineKeyboardMar
             InlineKeyboardButton(text="🔫⬇", callback_data="hunt:shoot:down"),
             InlineKeyboardButton(text="🔫➡", callback_data="hunt:shoot:right"),
         ],
+        [InlineKeyboardButton(text="💊 Аптечка", callback_data="hunt:medkit")],
         [
             InlineKeyboardButton(text="🏃 Свалить", callback_data="hunt:leave"),
             InlineKeyboardButton(text="🔄 Обновить", callback_data="hunt:refresh"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def artifact_hunt_combat_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Быстрый удар", callback_data="hunt:attack:fast"),
+                InlineKeyboardButton(text="Сильный удар", callback_data="hunt:attack:strong"),
+            ],
+            [
+                InlineKeyboardButton(text="💉 Аптечка", callback_data="hunt:attack:medkit"),
+                InlineKeyboardButton(text="Отступить", callback_data="hunt:flee"),
+            ],
+        ]
+    )
 
 
 def stash_hunt_keyboard() -> InlineKeyboardMarkup:

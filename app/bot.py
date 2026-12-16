@@ -43,6 +43,8 @@ from app.artifact_hunt import (
     render_hunt_for_player,
     shoot_artifact_hunt,
     start_artifact_hunt,
+    hunt_combat_action,
+    hunt_medkit_action,
 )
 from app.stash_hunt import (
     abandon_stash_hunt,
@@ -403,6 +405,7 @@ from app.keyboards import (
     lab_transition_keyboard,
     lab_ambush_choice_keyboard,
     artifact_hunt_keyboard,
+    artifact_hunt_combat_keyboard,
     stash_combat_keyboard,
     stash_hunt_keyboard,
     quest_mission_keyboard,
@@ -7359,10 +7362,11 @@ async def _send_or_edit_hunt_frame(
     image_bytes: bytes,
     caption: str,
     note: str | None = None,
+    combat: bool = False,
 ) -> None:
     media = BufferedInputFile(image_bytes, filename="artifact_hunt.png")
     text = caption if not note else f"{caption}\n\n{note}"
-    markup = artifact_hunt_keyboard()
+    markup = artifact_hunt_combat_keyboard() if combat else artifact_hunt_keyboard()
     try:
         if callback.message and callback.message.photo:
             await callback.message.edit_media(
@@ -7512,6 +7516,41 @@ async def artifact_hunt_callback(callback: CallbackQuery) -> None:
             await reply_action_result(callback, result.text, ephemeral=True)
             return
 
+        if action == "medkit":
+            result = hunt_medkit_action(storage, telegram_id)
+            payload = result.payload or {}
+            image = payload.get('hunt_image')
+            if image:
+                await _send_or_edit_hunt_frame(
+                    callback,
+                    image_bytes=image,
+                    caption=str(payload.get('caption') or ''),
+                    note=str(payload.get('move_note') or result.text),
+                    combat=bool(payload.get('hunt_combat')),
+                )
+                return
+            await reply_action_result(callback, result.text, ephemeral=True)
+            return
+
+        if action == "flee" or action.startswith("attack:"):
+            sub = action.removeprefix("attack:") if action.startswith("attack:") else "flee"
+            result = hunt_combat_action(storage, telegram_id, sub)
+            payload = result.payload or {}
+            if payload.get('hunt_dead'):
+                await _handle_quest_mission_death_callback(callback, telegram_id, payload, fallback_text=result.text)
+                return
+            image = payload.get('hunt_image')
+            if not image:
+                await reply_action_result(callback, result.text, ephemeral=True)
+                return
+            await _send_or_edit_hunt_frame(
+                callback,
+                image_bytes=image,
+                caption=str(payload.get('caption') or ''),
+                note=str(payload.get('move_note') or result.text),
+                combat=bool(payload.get('hunt_combat')),
+            )
+            return
         if action == "refresh":
             session = get_hunt_session(storage, telegram_id)
             player = storage.get_character(telegram_id, refresh_energy=False)
@@ -7523,6 +7562,7 @@ async def artifact_hunt_callback(callback: CallbackQuery) -> None:
                 callback,
                 image_bytes=image,
                 caption=hunt_status_caption(session, player),
+                combat=bool(session.combat),
             )
             return
 
@@ -7572,6 +7612,7 @@ async def artifact_hunt_callback(callback: CallbackQuery) -> None:
             image_bytes=image,
             caption=str(payload.get("caption") or ""),
             note=str(payload.get("move_note") or result.text),
+            combat=bool(payload.get("hunt_combat")),
         )
     except Exception:
         logger.exception("Artifact hunt callback failed for %s action=%s", telegram_id, action)
