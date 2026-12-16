@@ -838,6 +838,7 @@ def stash_hunt_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="⬇️ Назад", callback_data="sthunt:down"),
                 InlineKeyboardButton(text="➡️ Вправо", callback_data="sthunt:right"),
             ],
+            [InlineKeyboardButton(text="💊 Аптечка", callback_data="sthunt:medkit")],
             [
                 InlineKeyboardButton(text="🏃 Уйти", callback_data="sthunt:leave"),
                 InlineKeyboardButton(text="🔄 Обновить", callback_data="sthunt:refresh"),

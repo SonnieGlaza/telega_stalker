@@ -52,6 +52,7 @@ from app.stash_hunt import (
     render_stash_frame,
     render_stash_for_player,
     stash_status_caption,
+    stash_medkit_action,
     start_stash_hunt,
 )
 from app.location_walk import (
@@ -7695,6 +7696,22 @@ async def stash_hunt_callback(callback: CallbackQuery) -> None:
     try:
         if action == "leave":
             result = abandon_stash_hunt(storage, telegram_id)
+            await reply_action_result(callback, result.text, ephemeral=True)
+            return
+
+        if action == "medkit":
+            result = stash_medkit_action(storage, telegram_id)
+            payload = result.payload or {}
+            image = payload.get('stash_image')
+            if image:
+                await _send_or_edit_stash_frame(
+                    callback,
+                    image_bytes=image,
+                    caption=str(payload.get('caption') or ''),
+                    note=str(payload.get('move_note') or result.text),
+                    combat=bool(payload.get('stash_combat')),
+                )
+                return
             await reply_action_result(callback, result.text, ephemeral=True)
             return
 
